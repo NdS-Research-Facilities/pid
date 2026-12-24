@@ -45,4 +45,11 @@ export interface PidCardConfig {
   image_base?: string;
   /** Tags whose state line reads one entity open its more-info when clicked. Default true. */
   auto_more_info?: boolean;
+  /** Label size in px, 10 to 22. The diagram's own `font` line wins when both are set. */
+  font_size?: number;
+  /**
+   * `width` shrinks the diagram to the card. `natural` keeps its drawn size and lets the card
+   * scroll, so a phone does not shrink the labels. Default `width`.
+   */
+  fit?: 'width' | 'natural';
 }

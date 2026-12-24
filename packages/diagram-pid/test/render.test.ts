@@ -157,6 +157,17 @@ describe('custom styling', () => {
     expect(pid.icons!(model)).toEqual(['mdi:gauge-low', 'mdi:snowflake-thermometer']);
   });
 
+  it('reads labels, font and spacing', () => {
+    const { model, diagnostics } = parsePid('pid TB\n  labels below\n  font 16\n  spacing 40\n  A --> B\n');
+    expect(diagnostics).toEqual([]);
+    expect(model.labels).toBe('below');
+    expect(model.fontSize).toBe(16);
+    expect(model.rankSpacing).toBe(40);
+    const packed = parsePid('pid TB\n  spacing 36 16\n  A --> B\n');
+    expect(packed.diagnostics).toEqual([]);
+    expect(packed.model.nodeSpacing).toBe(16);
+  });
+
   it('reads shape and badge, and a badge reading set on its own line', () => {
     const { model, diagnostics } = parsePid(`pid TB
       PT-1: block "Pressure" = 3.66 bar

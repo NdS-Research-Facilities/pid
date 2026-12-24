@@ -25,6 +25,9 @@ import { parseState } from './state.js';
 
 const HEADER = /^pid(?:\s+(LR|RL|TB|TD|BT))?\s*$/;
 const TITLE = /^title\s+(.+)$/;
+const LABELS = /^labels\s+(auto|below|above|beside)$/;
+const FONT = /^font\s+(\d+(?:\.\d+)?)$/;
+const SPACING = /^spacing\s+(\d+(?:\.\d+)?)(?:\s+(\d+(?:\.\d+)?))?$/;
 /** `TAG: type [variant] ["Name"] [= state]`; the variant is an instrument's location or a valve's kind. */
 const EQUIPMENT = /^([A-Za-z][\w.-]*)\s*:\s*([A-Za-z][A-Za-z0-9]*)(?:\s+([A-Za-z]+))?(?:\s+"([^"]*)")?(?:\s*=(?![=>])\s*(.*))?$/;
 /** `TAG = value`: a state line, kept apart from the drawing so templates touch only these. */
@@ -100,6 +103,7 @@ export function parsePid(text: string, ctx?: Pick<DiagramParseContext, 'preproce
     classDefs: new Map(),
     gradientRange: [20, 70],
     gradientMarks: true,
+    labels: 'auto',
   };
   const fills: { id: string; start: number; end: number }[] = [];
   const coilLines: { id: string; start: number; end: number }[] = [];
@@ -250,7 +254,22 @@ export function parsePid(text: string, ctx?: Pick<DiagramParseContext, 'preproce
       badgeLines.push({ id: m[1]!, badge: id, start, end });
       continue;
     }
-    if ((m = TITLE.exec(line))) {
+    if ((m = LABELS.exec(line))) {
+      model.labels = m[1] as PidModel['labels'];
+    } else if ((m = FONT.exec(line))) {
+      const n = Number(m[1]);
+      if (n < 10 || n > 22) error(`font ${m[1]}: use a size from 10 to 22`, start, end);
+      else model.fontSize = n;
+    } else if ((m = SPACING.exec(line))) {
+      const rank = Number(m[1]);
+      const node = m[2] === undefined ? undefined : Number(m[2]);
+      if (rank < 24 || rank > 120) error(`spacing ${m[1]}: use a rank gap from 24 to 120`, start, end);
+      else if (node !== undefined && (node < 8 || node > 80)) error(`spacing ${m[1]} ${m[2]}: use a column gap from 8 to 80`, start, end);
+      else {
+        model.rankSpacing = rank;
+        if (node !== undefined) model.nodeSpacing = node;
+      }
+    } else if ((m = TITLE.exec(line))) {
       model.title = decodeEntities(m[1]!.trim());
     } else if ((m = STREAM_PROPS.exec(line))) {
       model.properties.set(decodeEntities(unquote(m[1]!)), parseProperties(m[2]!));

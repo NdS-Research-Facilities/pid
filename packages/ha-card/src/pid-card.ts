@@ -42,8 +42,11 @@ const STYLE = `
   :host { display: block; }
   ha-card { overflow: hidden; }
   .content { padding: 8px 16px 16px; }
+  @media (max-width: 600px) { .content { padding: 4px; } }
   .diagram.auto { ${HA_THEME} }
+  .diagram { overflow-x: auto; }
   .diagram svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+  .diagram.natural svg { max-width: none; width: auto; }
   .diagram .clickable { cursor: pointer; }
   .diagram .clickable:hover { opacity: 0.75; }
   .diagram .pid-badge.clickable:hover { opacity: 1; }
@@ -259,12 +262,25 @@ export class PidCard extends HTMLElement {
     const seq = ++this.seq;
     try {
       const mermaid = await this.instance();
-      mermaid.initialize({ startOnLoad: false, theme, pid: { imageBase: this.config?.image_base ?? '/local/' } } as never);
+      mermaid.initialize({
+        startOnLoad: false,
+        theme,
+        pid: { imageBase: this.config?.image_base ?? '/local/', fontSize: this.config?.font_size },
+      } as never);
       const { svg } = await mermaid.render(`${this.uid}-${seq}`, text);
       if (seq !== this.seq) return; // a newer render started meanwhile
       this.diagram.classList.toggle('auto', (this.config?.theme ?? 'auto') === 'auto');
+      this.diagram.classList.toggle('natural', this.config?.fit === 'natural');
       // Mermaid v13 writes SVG through an element and attribute allowlist.
       this.diagram.innerHTML = svg;
+      const drawn = this.diagram.querySelector('svg');
+      if (drawn && this.config?.fit === 'natural') {
+        const width = drawn.viewBox.baseVal.width;
+        if (width > 0) {
+          drawn.style.width = `${width}px`;
+          drawn.style.maxWidth = 'none';
+        }
+      }
       this.markActions();
       this.errorBox.hidden = true;
       this.dispatchEvent(new CustomEvent('pid-card-rendered', { bubbles: false }));

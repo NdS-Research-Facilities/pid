@@ -194,7 +194,7 @@ export function renderPid(model: PidModel, layout: PidLayout, ctx: RenderContext
     // Then the symbol's scale, and mirroring across the flow, both in its own coordinates.
     const scaled = place.scale !== 1 ? transforms(turned, scale(place.scale)) : turned;
     w.open('g', { transform: place.mirror ? transforms(scaled, translate(0, sym.height), scale(1, -1)) : scaled });
-    if (eq.image || eq.icon) drawCustom(w, eq, place, look, styled, ctx);
+    if (eq.image || eq.icon) drawCustom(w, eq, place, look, styled, ctx, layout.fontSize);
     // A tee's dots are drawn where its lines join (below), not at its own position.
     for (const part of eq.type === 'tee' ? [] : sym.parts) {
       // Lettering stays readable: undo the symbol's turn and mirror around the letter's centre.
@@ -267,9 +267,9 @@ function styleFor(eq: Equipment, model: PidModel, paint: Paint, ctx: RenderConte
  * card behind it; an unknown or travelling state frames it dashed. An image URL Mermaid refuses,
  * or an icon whose pack is not loaded, leaves a dashed placeholder.
  */
-function drawCustom(w: SvgWriter, eq: Equipment, place: NodePlacement, look: StateLook, styled: Styled, ctx: RenderContext): void {
+function drawCustom(w: SvgWriter, eq: Equipment, place: NodePlacement, look: StateLook, styled: Styled, ctx: RenderContext, fontSize: number): void {
   if (eq.shape && (eq.icon || eq.image)) {
-    drawReadingBox(w, eq, place, look, styled, ctx);
+    drawReadingBox(w, eq, place, look, styled, ctx, fontSize);
     return;
   }
   const { width, height } = place;
@@ -306,7 +306,7 @@ function drawCustom(w: SvgWriter, eq: Equipment, place: NodePlacement, look: Sta
  * An icon or image in a square or round box, with the reading under it. The box takes the
  * class fill and stroke, so a live class can colour the whole symbol.
  */
-function drawReadingBox(w: SvgWriter, eq: Equipment, place: NodePlacement, look: StateLook, styled: Styled, ctx: RenderContext): void {
+function drawReadingBox(w: SvgWriter, eq: Equipment, place: NodePlacement, look: StateLook, styled: Styled, ctx: RenderContext, fontSize: number): void {
   const { width, height } = place;
   const round = eq.shape === 'round';
   const outline = {
@@ -346,7 +346,7 @@ function drawReadingBox(w: SvgWriter, eq: Equipment, place: NodePlacement, look:
     w.label(place.inside, width / 2, top + icon.height + gap + place.inside.height / 2, {
       class: 'reading-box-value',
       fill: styled.paint.border,
-      'font-size': 13,
+      'font-size': fontSize,
       'font-weight': 'bold',
     });
   if (!drawn && !round)

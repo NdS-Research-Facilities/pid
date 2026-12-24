@@ -56,6 +56,9 @@ option (actions, icon packs, image base, theme).
 | --- | --- |
 | `pid [LR\|RL\|TB\|BT]` | Header and flow direction (default `LR`) |
 | `title Text` | Diagram title |
+| `labels below` | Label position: `auto`, `below`, `above` or `beside`. `below` keeps a vertical diagram narrow |
+| `font 16` | Label size in px, 10 to 22 |
+| `spacing 40 16` | Row gap, then column gap (defaults 70 and 50) |
 | `TAG: type "Name" = state` | Equipment; name and state optional |
 | `TAG: instrument [location] "Name" = value` | ISA-5.1 instrument; see below |
 | `TAG: valve [kind] "Name" = state` | Valve; see below |

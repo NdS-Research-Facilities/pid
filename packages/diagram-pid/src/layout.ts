@@ -225,9 +225,11 @@ export const hasBranch = (eq: Equipment) => eq.type === 'valve3' || (eq.type ===
 
 const OPPOSITE: Record<Side, LabelSide> = { top: 'below', bottom: 'above', left: 'right', right: 'left' };
 
-function labelSide(dir: Dir, eq: Equipment, mirror = false): LabelSide {
+function labelSide(dir: Dir, eq: Equipment, mirror = false, place: PidModel['labels'] = 'auto'): LabelSide {
   // Labels go opposite a branch outlet, which takes the side they would otherwise use.
   if (hasBranch(eq)) return OPPOSITE[portSide(dir, 'C', mirror)];
+  if (place === 'below' || place === 'above') return place;
+  if (place === 'beside') return vertical(dir) ? 'right' : 'below';
   return vertical(dir) ? 'right' : 'below';
 }
 
@@ -323,7 +325,10 @@ export function portSide(dir: Dir, port: Port, mirror = false): Side {
   return ({ top: 'bottom', bottom: 'top', left: 'right', right: 'left' } as const)[side];
 }
 
-function fontSizeOf(ctx: RenderContext): number {
+function fontSizeOf(ctx: RenderContext, model?: PidModel): number {
+  if (model?.fontSize) return model.fontSize;
+  const configured = Number((ctx.config as { pid?: { fontSize?: unknown } }).pid?.fontSize);
+  if (Number.isFinite(configured) && configured > 0) return Math.min(22, Math.max(10, configured));
   try {
     const n = ctx.theme.number('fontSize');
     if (Number.isFinite(n) && n > 0) return Math.min(n, 13);
@@ -392,7 +397,7 @@ export function layoutPid(model: PidModel, ctx: RenderContext): PidLayout {
  * plan's `layout` then lays it out with any choices.
  */
 export function planLayout(model: PidModel, ctx: RenderContext): LayoutPlan {
-  const size = fontSizeOf(ctx);
+  const size = fontSizeOf(ctx, model);
   const family = ctx.theme.value('fontFamily');
   const font: FontKey = { family, size, weight: 400 };
   const small: FontKey = { family, size: size - 2, weight: 400 };
@@ -505,7 +510,7 @@ export function planLayout(model: PidModel, ctx: RenderContext): LayoutPlan {
     const coilRoom = Math.max(0, ...coilKeys.map((k) => widest(k) + 6));
     const badgeRoom = badges.length ? 12 : 0;
     const margin = { x: Math.max(room(['left', 'right']), coilRoom, badgeRoom), y: Math.max(room(['top', 'bottom']), badgeRoom) };
-    const side = labelSide(model.direction, eq);
+    const side = labelSide(model.direction, eq, false, model.labels);
     placements.set(eq.id, {
       labels,
       side,
@@ -587,7 +592,7 @@ export function planLayout(model: PidModel, ctx: RenderContext): LayoutPlan {
       nodes,
       edges: laidEdges.map((e) => forLayout(e, reversed)),
       groups: [],
-      spacing: { node: 50, rank: 70, edge: 20 },
+      spacing: { node: model.nodeSpacing ?? 50, rank: model.rankSpacing ?? 70, edge: 20 },
       routing: 'stepped',
       diagramPadding: 12,
     });
@@ -707,7 +712,7 @@ export function planLayout(model: PidModel, ctx: RenderContext): LayoutPlan {
     for (const id of choices.mirrored) {
       const place = places.get(id)!;
       place.mirror = true;
-      place.side = labelSide(model.direction, byId.get(id)!, true);
+      place.side = labelSide(model.direction, byId.get(id)!, true, model.labels);
     }
     // Without a mirrored valve or a coil line the sides are those of the first layout, which
     // `alignTees` has not touched yet the first time.

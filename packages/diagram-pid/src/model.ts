@@ -223,9 +223,19 @@ export interface Stream {
   ast: string;
 }
 
+/** Where equipment labels sit. `auto` keeps them under a horizontal flow and beside a vertical one. */
+export type LabelPlace = 'auto' | 'below' | 'above' | 'beside';
+
 export interface PidModel {
   direction: Dir;
   title?: string;
+  /** `labels below`: label position. `below` keeps a vertical diagram narrow enough for a phone. */
+  labels: LabelPlace;
+  /** `font 16`: label size in px. Absent: the theme size, at most 13. */
+  fontSize?: number;
+  /** `spacing 40 16`: rank gap, then the gap between columns. Absent: 70 and 50. */
+  rankSpacing?: number;
+  nodeSpacing?: number;
   /** Declaration order; equipment referenced only by a stream is added as a `block`. */
   equipment: Equipment[];
   streams: Stream[];
