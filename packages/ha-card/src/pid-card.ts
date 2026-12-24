@@ -9,7 +9,7 @@ import type { HomeAssistant, MermaidTheme, PidCardConfig } from './types.js';
 import { extractReferencedEntities, renderTemplate } from './vendor/template-renderer.js';
 
 export const CARD_TYPE = 'pid-card';
-export const CARD_VERSION = '0.9.1';
+export const CARD_VERSION = '0.10.0';
 
 type Mermaid = ReturnType<typeof createMermaid>;
 
@@ -46,6 +46,8 @@ const STYLE = `
   .diagram svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
   .diagram .clickable { cursor: pointer; }
   .diagram .clickable:hover { opacity: 0.75; }
+  .diagram .pid-badge.clickable:hover { opacity: 1; }
+  .diagram .pid-badge.clickable:hover .pid-badge-body { stroke-width: 2; }
   .diagram .clickable:focus { outline: none; }
   .diagram .clickable:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: 2px; }
   .error {
@@ -203,11 +205,13 @@ export class PidCard extends HTMLElement {
     return this.mermaid;
   }
 
-  /** Makes the drawn equipment that has an action clickable and reachable by keyboard. */
+  /** Makes the drawn equipment and badges that have an action clickable and reachable by keyboard. */
   private markActions(): void {
     if (!this.config) return;
     for (const [tag, action] of actionsOf(this.config)) {
-      const el = this.diagram.querySelector(`[data-id="node-${CSS.escape(tag)}"]`);
+      const badge = tag.includes('.');
+      const safe = tag.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      const el = this.diagram.querySelector(badge ? `[data-id="badge-${safe}"]` : `[data-id="node-${CSS.escape(tag)}"]`);
       if (!el) continue;
       el.classList.add('clickable');
       el.setAttribute('tabindex', '0');
@@ -222,12 +226,26 @@ export class PidCard extends HTMLElement {
    */
   private act(e: Event): void {
     if (!this.config) return;
-    const el = (e.target as Element | null)?.closest?.('[data-id^="node-"]');
-    const tag = el?.getAttribute('data-id')?.slice('node-'.length);
+    const target = e.target as Element | null;
+    const badge = target?.closest?.('[data-id^="badge-"]');
+    const node = target?.closest?.('[data-id^="node-"]');
+    const id = (badge ?? node)?.getAttribute('data-id');
+    const tag = id?.startsWith('badge-') ? id.slice('badge-'.length) : id?.slice('node-'.length);
     const action = tag ? actionsOf(this.config).get(tag) : undefined;
     if (!action) return;
     e.preventDefault();
     e.stopPropagation();
+    // History is not a standard tap action: open the more-info dialog on its history view.
+    if (action.action === 'history' && action.entity) {
+      this.dispatchEvent(
+        new CustomEvent('hass-more-info', {
+          detail: { entityId: action.entity, view: 'history' },
+          bubbles: true,
+          composed: true,
+        }),
+      );
+      return;
+    }
     this.dispatchEvent(
       new CustomEvent('hass-action', {
         detail: { config: { entity: action.entity, tap_action: action }, action: 'tap' },

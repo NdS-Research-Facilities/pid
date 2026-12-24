@@ -373,12 +373,16 @@ live values:
 class TT-101 ${if(states['sensor.flow_temp'] > 60, 'alarm', 'ok')}
 ```
 
-A picture can replace any symbol, keeping its tag, value and name labels:
+A picture can replace any symbol, keeping its tag, value and name labels. `shape` puts that
+picture in a square or round box and moves the reading inside, under the icon. A `badge` sits
+on the corner and can open a different entity from the symbol:
 
 | Statement | Draws |
 | --- | --- |
 | `icon PT-103 mdi:gauge [size]` | an [Iconify](https://icon-sets.iconify.design/) icon, default 48 px; tinted with the `stroke` colour |
 | `image HP-1 /local/heat-pump.png [W[xH]]` | an image, default 48 px, at most 240 |
+| `shape PT-103 square` or `round` | the icon or image in a box, with its reading under it |
+| `badge PT-103 today mdi:water = 1.2 m³` | a corner badge; the card clicks it as `PT-103.today` |
 
 In the Home Assistant card, a relative image path loads from `config/www/` (served as `/local/`):
 `image HP-1 assets/heat-pump.png` shows `config/www/assets/heat-pump.png`. To try the example,
@@ -453,11 +457,18 @@ class k1 ${switch(attr('water_heater.boiler', 'display_code'), 0, 'hot', 'warm')
 
 **Clicking equipment.** Equipment and instruments whose state line reads a single entity
 (`TT-101 = ${states['sensor.flow_temp']} °C`) open that entity's more-info dialog when clicked.
+`action: history` opens that entity's more-info dialog on the history view. A badge is a
+separate click target, named `TAG.id`.
+
 `actions` sets or overrides what a click does, with Home Assistant's usual action configs:
 
 ```yaml
 actions:
   T-101: sensor.buffer_level            # more-info of this entity
+  PT-103:
+    action: history
+    entity: sensor.supply_pressure
+  PT-103.today: sensor.supply_today
   P-101:
     action: toggle
     entity: switch.circulation_pump

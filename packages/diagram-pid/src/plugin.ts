@@ -20,7 +20,9 @@ export const pid: DiagramPlugin<PidModel, PidLayout> = {
     ...model.streams.flatMap((s) => (s.label ? [s.label] : [])),
   ],
   // Icon packs load only for diagrams that name them (`icon TT-1 mdi:thermometer`).
-  icons: (model) => [...new Set(model.equipment.flatMap((e) => (e.icon ? [e.icon.name] : [])))],
+  icons: (model) => [
+    ...new Set(model.equipment.flatMap((e) => [...(e.icon ? [e.icon.name] : []), ...(e.badges ?? []).flatMap((b) => (b.icon ? [b.icon] : []))])),
+  ],
   // The layout whose choices (mirrored valves, coil walls) give the least cluttered drawing.
   layout: (model, ctx) => searchLayout(model, ctx),
   render: (model, layout, ctx, w) => renderPid(model, layout, ctx, w),

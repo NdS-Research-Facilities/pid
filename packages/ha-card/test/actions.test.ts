@@ -31,6 +31,19 @@ describe('actions', () => {
     });
     expect(resolveActions(CONTENT, {}, false).size).toBe(0);
   });
+
+  it('opens a badge from the one entity its reading or state line reads', () => {
+    const content = `pid TB
+      PT-1: block = \${states['sensor.pressure']} bar
+      badge PT-1 today mdi:counter = \${states['sensor.today']} m³
+      PT-1.other = \${states['sensor.other']}
+    `;
+    expect(Object.fromEntries(stateEntities(content))).toEqual({
+      'PT-1': 'sensor.pressure',
+      'PT-1.today': 'sensor.today',
+      'PT-1.other': 'sensor.other',
+    });
+  });
 });
 
 const entity = (entity_id: string, state: string): HassEntity => ({ entity_id, state, attributes: {}, last_changed: '', last_updated: '' });
@@ -74,6 +87,48 @@ describe('clickable nodes', () => {
   it('turns automatic more-info off', async () => {
     const { node } = await card({ auto_more_info: false });
     expect(node('TT-101').classList.contains('clickable')).toBe(false);
+  });
+
+  it('clicks a badge separately, and history opens the history view', async () => {
+    const mdi = (await import('node:fs')).readFileSync(
+      (await import('node:module')).createRequire(import.meta.url).resolve('@iconify-json/mdi/icons.json'),
+      'utf8',
+    );
+    const fetchMock = (await import('vitest')).vi.fn(async () => new Response(mdi, { status: 200 }));
+    (await import('vitest')).vi.stubGlobal('fetch', fetchMock);
+    try {
+      const content = `pid TB
+        PT-1: block "Pressure" = \${states['sensor.flow_temp']} bar
+        icon PT-1 mdi:gauge 36
+        shape PT-1 round
+        badge PT-1 today mdi:counter = \${states['switch.pump']}
+      `;
+      const el = document.createElement('pid-card') as PidCard;
+      document.body.appendChild(el);
+      el.setConfig({
+        type: 'custom:pid-card',
+        content,
+        actions: { 'PT-1': { action: 'history', entity: 'sensor.flow_temp' } },
+      } as never);
+      const done = new Promise((r) => el.addEventListener('pid-card-rendered', r, { once: true }));
+      el.hass = hass;
+      await done;
+      const actions: CustomEvent[] = [];
+      const history: CustomEvent[] = [];
+      el.addEventListener('hass-action', (e) => actions.push(e as CustomEvent));
+      el.addEventListener('hass-more-info', (e) => history.push(e as CustomEvent));
+      const badge = el.shadowRoot!.querySelector('[data-id="badge-PT-1.today"]')!;
+      expect(badge.classList.contains('clickable')).toBe(true);
+      badge.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
+      el.shadowRoot!.querySelector('[data-id="node-PT-1"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
+      expect(actions.map((e) => e.detail.config.tap_action)).toEqual([{ action: 'more-info', entity: 'switch.pump' }]);
+      expect(history.map((e) => e.detail)).toEqual([{ entityId: 'sensor.flow_temp', view: 'history' }]);
+      expect(el.shadowRoot!.querySelector('.reading-box-value')!.textContent).toContain('55');
+      expect(el.shadowRoot!.querySelector('.custom-icon')).not.toBeNull();
+      expect(el.shadowRoot!.querySelector('.pid-badge-icon')).not.toBeNull();
+    } finally {
+      (await import('vitest')).vi.unstubAllGlobals();
+    }
   });
 });
 

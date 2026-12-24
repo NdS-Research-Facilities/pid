@@ -157,6 +157,21 @@ describe('custom styling', () => {
     expect(pid.icons!(model)).toEqual(['mdi:gauge-low', 'mdi:snowflake-thermometer']);
   });
 
+  it('reads shape and badge, and a badge reading set on its own line', () => {
+    const { model, diagnostics } = parsePid(`pid TB
+      PT-1: block "Pressure" = 3.66 bar
+      icon PT-1 mdi:gauge 36
+      shape PT-1 round
+      badge PT-1 today mdi:counter
+      PT-1.today = 1.2 m³
+    `);
+    expect(diagnostics).toEqual([]);
+    const pt = model.equipment.find((e) => e.id === 'PT-1')!;
+    expect(pt.shape).toBe('round');
+    expect(pt.badges).toEqual([{ id: 'today', icon: 'mdi:counter', reading: { raw: '1.2 m³', kind: 'text' } }]);
+    expect(pid.icons!(model)).toEqual(['mdi:gauge', 'mdi:counter']);
+  });
+
   it('joins relative image paths to pid.imageBase only', () => {
     const ctx = (imageBase?: string) => ({ config: { pid: { imageBase } } }) as never;
     expect(imageUrl('assets/heat-pump.png', ctx('/local/'))).toBe('/local/assets/heat-pump.png');

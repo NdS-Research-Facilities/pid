@@ -55,6 +55,12 @@ export interface NodePlacement {
   readings: Map<string, MeasuredLabel>;
   /** An image or icon drawn inside a larger outline, to carry its nozzles. */
   framed?: boolean;
+  /** A round reading box: lines meet this circle. */
+  round?: number;
+  /** The reading drawn inside a shaped icon or image box. */
+  inside?: MeasuredLabel;
+  /** Corner badges, measured, in the order written. */
+  badges: { id: string; icon?: string; label?: MeasuredLabel; width: number; height: number }[];
 }
 
 /** Length of a nozzle's stub, and the least room per nozzle along a side. */
@@ -76,7 +82,7 @@ export interface NozzlePoint {
  */
 export function nozzlePoints(eq: Equipment, place: NodePlacement, node: { x: number; y: number }): Map<string, NozzlePoint> {
   const out = new Map<string, NozzlePoint>();
-  const radius = place.framed ? undefined : symbolFor(eq).round;
+  const radius = place.round ?? (place.framed ? undefined : symbolFor(eq).round);
   const round = radius === undefined ? undefined : radius * place.scale;
   for (const side of ['left', 'right', 'top', 'bottom'] as const) {
     const list = (eq.nozzles ?? []).filter((z) => z.side === side);
@@ -403,13 +409,16 @@ export function planLayout(model: PidModel, ctx: RenderContext): LayoutPlan {
     const tee = eq.type === 'tee';
     if (tee) {
       // A tee is a point on the pipe: no labels, and a box no larger than its dot.
-      placements.set(eq.id, { labels: { width: 0, height: 0 }, side: 'below', width: sym.width, height: sym.height, turn: 0, scale: 1, margin: { x: 0, y: 0 }, nozzleLabels: new Map(), readings: new Map() });
+      placements.set(eq.id, { labels: { width: 0, height: 0 }, side: 'below', width: sym.width, height: sym.height, turn: 0, scale: 1, margin: { x: 0, y: 0 }, nozzleLabels: new Map(), readings: new Map(), badges: [] });
       return { id: eq.id, width: sym.width, height: sym.height, shape: eq.type };
     }
+    const boxed = !!eq.shape && !!(eq.icon || eq.image);
+    const readingText = eq.state ? (instrument ? instrumentText(eq.state) : equipmentStateText(eq)) : undefined;
+    const inside = boxed && readingText ? measure(readingText, font, Style.Bold) : undefined;
     const tag = inBubble ? undefined : measure(eq.id, font, Style.Bold);
-    const value = instrument && eq.state ? measure(instrumentText(eq.state), font, Style.Bold) : undefined;
+    const value = instrument && eq.state && !boxed ? measure(instrumentText(eq.state), font, Style.Bold) : undefined;
     const name = eq.name ? measure(eq.name, small) : undefined;
-    const state = !instrument && eq.state ? measure(equipmentStateText(eq), small, Style.Italic) : undefined;
+    const state = !instrument && eq.state && !boxed ? measure(equipmentStateText(eq), small, Style.Italic) : undefined;
     const lines = [tag, value, name, state].filter((l): l is MeasuredLabel => l !== undefined);
     let bubble: NodeLabels['bubble'];
     if (inBubble) {
@@ -456,22 +465,62 @@ export function planLayout(model: PidModel, ctx: RenderContext): LayoutPlan {
       NOZZLE_PITCH + Math.max(0, ...nozzles.filter((z) => sides.includes(z.side) && nozzleLabels.has(z.id)).map((z) => readings.get(z.id)?.height ?? 0));
     const needH = (count(['left', 'right']) + 1) * pitch(['left', 'right']);
     const needW = (count(['top', 'bottom']) + 1) * pitch(['top', 'bottom']);
-    const framed = nozzles.length > 0 && !!(eq.image || eq.icon);
+    const framed = (nozzles.length > 0 && !!(eq.image || eq.icon)) || boxed;
     if (nozzles.length && !framed) {
       const g = Math.max(1, nozzles.some((z) => z.side === 'left' || z.side === 'right') ? needH / h : 1, nozzles.some((z) => z.side === 'top' || z.side === 'bottom') ? needW / w : 1);
       [f, w, h] = [f * g, w * g, h * g];
-    } else if (framed) {
+    } else if (framed && !boxed) {
       w = Math.max(w + 12, needW);
       h = Math.max(h + 12, needH);
     }
+    // A shaped icon keeps the icon, and writes the reading under it, inside the box.
+    let round: number | undefined;
+    if (boxed) {
+      const icon = eq.image ? Math.max(eq.image.width, eq.image.height) : (eq.icon?.size ?? 48);
+      const pad = 8;
+      const gap = 3;
+      const contentW = Math.max(icon, inside?.width ?? 0);
+      const contentH = icon + (inside ? gap + inside.height : 0);
+      if (eq.shape === 'round') {
+        const d = Math.ceil(Math.hypot(contentW, contentH) + 2 * pad);
+        w = d;
+        h = d;
+        round = d / 2;
+      } else {
+        w = Math.max(contentW + 2 * pad, needW);
+        h = Math.max(contentH + 2 * pad, needH);
+      }
+    }
+    const badgeFont: FontKey = { family, size: Math.max(8, size - 4), weight: 700 };
+    const badges = (eq.badges ?? []).map((b) => {
+      const label = b.reading ? measure(instrumentText(b.reading), badgeFont, Style.Bold) : undefined;
+      const icon = b.icon ? 14 : 0;
+      const width = Math.max(22, icon + (label ? label.width + 8 : 0) + (b.icon && label ? 2 : 0) + 8);
+      return { id: b.id, ...(b.icon ? { icon: b.icon } : {}), ...(label ? { label } : {}), width, height: 22 };
+    });
     // Room beyond the symbol for each nozzle's stub and its description or reading, mirrored either side.
     const widest = (k: string) => Math.max(nozzleLabels.get(k)?.width ?? 0, readings.get(k)?.width ?? 0);
     const room = (sides: string[]) => Math.max(0, ...nozzles.filter((z) => sides.includes(z.side)).map((z) => NOZZLE_STUB + widest(z.id) + 4));
     const coilKeys = [...new Set([...nozzleLabels.keys(), ...readings.keys()])].filter((k) => k.startsWith('coil'));
     const coilRoom = Math.max(0, ...coilKeys.map((k) => widest(k) + 6));
-    const margin = { x: Math.max(room(['left', 'right']), coilRoom), y: room(['top', 'bottom']) };
+    const badgeRoom = badges.length ? 12 : 0;
+    const margin = { x: Math.max(room(['left', 'right']), coilRoom, badgeRoom), y: Math.max(room(['top', 'bottom']), badgeRoom) };
     const side = labelSide(model.direction, eq);
-    placements.set(eq.id, { labels, side, width: w, height: h, turn, scale: f, margin, nozzleLabels, readings, ...(framed ? { framed } : {}) });
+    placements.set(eq.id, {
+      labels,
+      side,
+      width: w,
+      height: h,
+      turn,
+      scale: f,
+      margin,
+      nozzleLabels,
+      readings,
+      badges,
+      ...(framed ? { framed } : {}),
+      ...(round !== undefined ? { round } : {}),
+      ...(inside ? { inside } : {}),
+    });
     // The symbol sits in the middle of the box, so streams attach at its centre line; the space
     // the labels take on one side is mirrored on the other.
     const across = side === 'left' || side === 'right';

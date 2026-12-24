@@ -220,6 +220,7 @@ export function renderPid(model: PidModel, layout: PidLayout, ctx: RenderContext
     for (const p of teeDots.get(eq.id) ?? []) w.leaf('circle', { class: 'tee-dot', cx: r(p.x), cy: r(p.y), r: 3.5, fill: styled.paint.border, stroke: 'none' });
     if (place.labels.bubble) drawBubble(w, place.labels.bubble, node, styled.text);
     drawLabels(w, layout, node, place, styled.text);
+    if (eq.badges?.length) drawBadges(w, eq, place, node, styled, ctx);
     w.close();
   }
   w.close();
@@ -267,6 +268,10 @@ function styleFor(eq: Equipment, model: PidModel, paint: Paint, ctx: RenderConte
  * or an icon whose pack is not loaded, leaves a dashed placeholder.
  */
 function drawCustom(w: SvgWriter, eq: Equipment, place: NodePlacement, look: StateLook, styled: Styled, ctx: RenderContext): void {
+  if (eq.shape && (eq.icon || eq.image)) {
+    drawReadingBox(w, eq, place, look, styled, ctx);
+    return;
+  }
   const { width, height } = place;
   const frame = (attrs: Attrs) => w.leaf('rect', { x: -3, y: -3, width: width + 6, height: height + 6, rx: 4, ...attrs });
   if (styled.painted) frame({ fill: styled.paint.bg, stroke: styled.paint.border, 'stroke-width': 1.2, ...styled.shape });
@@ -295,6 +300,96 @@ function drawCustom(w: SvgWriter, eq: Equipment, place: NodePlacement, look: Sta
     }
   }
   if (!drawn || look.dashed) frame({ fill: 'none', stroke: styled.paint.border, 'stroke-width': 1.2, 'stroke-dasharray': DASH });
+}
+
+/**
+ * An icon or image in a square or round box, with the reading under it. The box takes the
+ * class fill and stroke, so a live class can colour the whole symbol.
+ */
+function drawReadingBox(w: SvgWriter, eq: Equipment, place: NodePlacement, look: StateLook, styled: Styled, ctx: RenderContext): void {
+  const { width, height } = place;
+  const round = eq.shape === 'round';
+  const outline = {
+    fill: styled.painted ? styled.paint.bg : styled.paint.bg,
+    stroke: styled.paint.border,
+    'stroke-width': styled.shape['stroke-width'] ?? 1.6,
+    ...styled.shape,
+    ...(look.dashed ? { 'stroke-dasharray': DASH } : {}),
+  };
+  if (round) w.leaf('circle', { class: 'reading-box', cx: r(width / 2), cy: r(height / 2), r: r(width / 2), ...outline });
+  else w.leaf('rect', { class: 'reading-box', x: 0, y: 0, width, height, rx: 8, ...outline });
+
+  const icon = eq.image ? { width: eq.image.width, height: eq.image.height } : { width: eq.icon?.size ?? 48, height: eq.icon?.size ?? 48 };
+  const gap = 3;
+  const stack = icon.height + (place.inside ? gap + place.inside.height : 0);
+  const top = (height - stack) / 2;
+  const dx = (width - icon.width) / 2;
+  let drawn = false;
+  if (eq.image) {
+    const href = checkImageUrl(imageUrl(eq.image.url, ctx), { securityLevel: ctx.securityLevel, warn: (wn) => ctx.warn(wn) });
+    if (href) {
+      w.leaf('image', { class: 'custom-image', href, x: r(dx), y: r(top), width: icon.width, height: icon.height, preserveAspectRatio: 'xMidYMid meet' });
+      drawn = true;
+    }
+  } else if (eq.icon) {
+    const glyph = ctx.icon?.(eq.icon.name, eq.icon.size, { paint: styled.paint.border });
+    if (glyph) {
+      w.open('g', { class: 'custom-icon', transform: translate(r(dx), r(top)) });
+      writeFragment(w, glyph);
+      w.close();
+      drawn = true;
+    } else {
+      ctx.warn({ code: 'PID_ICON_MISSING', message: `Icon "${eq.icon.name}" for ${eq.id} is not available: is its icon pack registered?` });
+    }
+  }
+  if (place.inside)
+    w.label(place.inside, width / 2, top + icon.height + gap + place.inside.height / 2, {
+      class: 'reading-box-value',
+      fill: styled.paint.border,
+      'font-size': 13,
+      'font-weight': 'bold',
+    });
+  if (!drawn && !round)
+    w.leaf('rect', { x: 0, y: 0, width, height, rx: 8, fill: 'none', stroke: styled.paint.border, 'stroke-width': 1.2, 'stroke-dasharray': DASH });
+}
+
+/** Corner badges. Each is its own click target, `badge-TAG.id`, separate from the symbol. */
+function drawBadges(w: SvgWriter, eq: Equipment, place: NodePlacement, node: Point, styled: Styled, ctx: RenderContext): void {
+  const badges = place.badges;
+  if (!badges.length) return;
+  const radius = place.round ?? Math.min(place.width, place.height) / 2;
+  badges.forEach((badge, i) => {
+    const cx = place.round
+      ? node.x + radius * 0.72 - i * (badge.width * 0.55)
+      : node.x + place.width / 2 - badge.width / 2 + 2 - i * (badge.width - 4);
+    const cy = place.round ? node.y - radius * 0.72 : node.y - place.height / 2 + 2;
+    w.open('g', { class: 'pid-badge', 'data-id': `badge-${eq.id}.${badge.id}` });
+    w.leaf('rect', {
+      class: 'pid-badge-body',
+      x: r(cx - badge.width / 2),
+      y: r(cy - badge.height / 2),
+      width: badge.width,
+      height: badge.height,
+      rx: badge.height / 2,
+      fill: styled.paint.bg,
+      stroke: styled.paint.border,
+      'stroke-width': 1.2,
+    });
+    let x = cx - badge.width / 2 + 4;
+    if (badge.icon) {
+      const glyph = ctx.icon?.(badge.icon, 14, { paint: styled.paint.border });
+      if (glyph) {
+        w.open('g', { class: 'pid-badge-icon', transform: translate(r(x), r(cy - 7)) });
+        writeFragment(w, glyph);
+        w.close();
+      } else {
+        ctx.warn({ code: 'PID_ICON_MISSING', message: `Icon "${badge.icon}" for badge ${eq.id}.${badge.id} is not available: is its icon pack registered?` });
+      }
+      x += 16;
+    }
+    if (badge.label) w.label(badge.label, x + badge.label.width / 2, cy, { class: 'pid-badge-value', fill: styled.paint.text, 'font-size': 9, 'font-weight': 'bold' });
+    w.close();
+  });
 }
 
 /**
@@ -898,8 +993,8 @@ function canTake(layout: PidLayout, eq: Equipment, across: boolean, v: number): 
   const place = layout.placements.get(eq.id);
   if (!node || !place) return false;
   const symV = (across ? place.height : place.width) / 2;
-  const radius = symbolFor(eq).round;
-  const round = radius === undefined ? undefined : radius * place.scale;
+  const radius = place.round ?? symbolFor(eq).round;
+  const round = radius === undefined ? undefined : place.round ?? radius * place.scale;
   const reach =
     round !== undefined
       ? round * 0.6
@@ -915,8 +1010,8 @@ function canTake(layout: PidLayout, eq: Equipment, across: boolean, v: number): 
 
 /** How far from its centre along a side a symbol can take lines, keeping clear of its corners. */
 function sideLimit(eq: Equipment, place: NodePlacement, across: boolean): number {
-  const radius = symbolFor(eq).round;
-  const round = radius === undefined ? undefined : radius * place.scale;
+  const radius = place.round ?? symbolFor(eq).round;
+  const round = radius === undefined ? undefined : place.round ?? radius * place.scale;
   const symV = (across ? place.height : place.width) / 2;
   const reach =
     round !== undefined
@@ -1158,8 +1253,8 @@ function attach(
   const symU = (across ? place.width : place.height) / 2;
   const symV = (across ? place.height : place.width) / 2;
   const boxU = (across ? (node as LayoutModelNode).width : (node as LayoutModelNode).height) / 2;
-  const radius = symbolFor(eq).round;
-  const round = side || radius === undefined ? undefined : radius * place.scale;
+  const radius = place.round ?? symbolFor(eq).round;
+  const round = side || radius === undefined ? undefined : place.round ?? radius * place.scale;
   const squareInstrument = eq.type === 'instrument' && !round;
   // An image or icon has no corners to keep clear of: lines can meet most of its side.
   const picture = !!(eq.image || eq.icon);

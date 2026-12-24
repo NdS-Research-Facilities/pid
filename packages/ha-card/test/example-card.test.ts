@@ -78,7 +78,7 @@ describe('examples/all-capabilities.card.yaml', () => {
       for (const raw of text.split('\n')) {
         const line = raw.trim();
         if (!line || line.startsWith('%%')) continue;
-        const word = /^(classDef|class|style|linkStyle|pipe|stream|gradient-range|gradient-marks|gradient|level|coil|actuator|size|nozzle|image|icon|title)\b/.exec(line);
+        const word = /^(classDef|class|style|linkStyle|pipe|stream|gradient-range|gradient-marks|gradient|level|coil|actuator|size|nozzle|image|icon|shape|badge|title)\b/.exec(line);
         if (word) found.add(word[1]!);
         for (const op of ['-->', '---', '-.->', '-.-', '==>', '===']) if (line.includes(` ${op}`)) found.add(op);
         const decl = /^[A-Za-z][\w.-]*\s*:\s*([a-z0-9]+)/.exec(line);

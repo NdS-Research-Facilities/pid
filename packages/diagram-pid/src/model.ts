@@ -79,6 +79,13 @@ export interface Equipment {
   image?: { url: string; width: number; height: number };
   /** `icon TAG pack:name [size]`: an Iconify icon (e.g. `mdi:thermometer`) in place of the symbol. */
   icon?: { name: string; size: number };
+  /**
+   * `shape TAG square|round`: draw the icon or image in a box, with the reading under it.
+   * Lines meet a round box on its circle.
+   */
+  shape?: 'square' | 'round';
+  /** `badge TAG id pack:name [= reading]`: a corner badge with its own click, as `TAG.id`. */
+  badges?: Badge[];
   /** `gradient TAG 62 °C, 48 °C, 31 °C`: the contents coloured from top to bottom. */
   gradient?: GradientStop[];
   /** `gradient-range TAG 20 70`: this vessel's colour scale, over the diagram's. */
@@ -156,6 +163,15 @@ export interface Coil {
 
 /** A coil's two ends: `TAG.coil1.in`, `TAG.coil1.out`. */
 export type CoilEnd = 'in' | 'out';
+
+/** A corner badge on a piece of equipment. The card addresses it as `TAG.id`. */
+export interface Badge {
+  id: string;
+  /** Iconify icon, e.g. `mdi:water`. */
+  icon?: string;
+  /** The reading or short text shown on the badge. */
+  reading?: EquipmentState;
+}
 
 /** The coil end line `s` meets at its source or target: as written, else out of its outlet and into its inlet. */
 export function coilEnd(s: Stream, atSource: boolean): CoilEnd {
