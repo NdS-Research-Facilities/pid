@@ -84,6 +84,19 @@ describe('clickable nodes', () => {
     expect(events[0]!.bubbles && events[0]!.composed).toBe(true);
   });
 
+  it('opens the action on a touch pointerup when the companion app sends no click', async () => {
+    const { node, events } = await card({ actions: { 'P-101': { action: 'toggle', entity: 'switch.pump' } } });
+    const pump = node('P-101');
+    pump.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, pointerId: 1, pointerType: 'mouse', clientX: 10, clientY: 10 }));
+    pump.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, composed: true, pointerId: 1, pointerType: 'mouse', clientX: 12, clientY: 11 }));
+    pump.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
+    expect(events).toHaveLength(1);
+    expect(events[0]!.detail).toEqual({
+      config: { entity: 'switch.pump', tap_action: { action: 'toggle', entity: 'switch.pump' } },
+      action: 'tap',
+    });
+  });
+
   it('turns automatic more-info off', async () => {
     const { node } = await card({ auto_more_info: false });
     expect(node('TT-101').classList.contains('clickable')).toBe(false);

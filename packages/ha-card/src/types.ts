@@ -45,6 +45,11 @@ export interface PidCardConfig {
   image_base?: string;
   /** Tags whose state line reads one entity open its more-info when clicked. Default true. */
   auto_more_info?: boolean;
+  /**
+   * Hide lines that run through the caption under equipment, so the text stays readable.
+   * Default false.
+   */
+  float_text?: boolean;
   /** Label size in px, 10 to 22. The diagram's own `font` line wins when both are set. */
   font_size?: number;
   /**
@@ -52,4 +57,9 @@ export interface PidCardConfig {
    * scroll, so a phone does not shrink the labels. Default `width`.
    */
   fit?: 'width' | 'natural';
+  /**
+   * Show zoom controls. At rest the diagram fits the card, so there is no sideways scroll.
+   * Zooming sets the SVG size again, so the drawing stays sharp.
+   */
+  zoom?: boolean;
 }

@@ -76,9 +76,24 @@ export interface NozzlePoint {
 }
 
 /**
+ * Distance from the centre of a vertical capsule to its drawn top or bottom, at `offset` from
+ * the centre line. The heads are ellipses 0.6 r deep, so the outline sits inside the symbol box.
+ */
+export function capsuleEndDepth(eq: Equipment, place: NodePlacement, side: NozzleSide | undefined, offset: number): number | undefined {
+  if (side !== 'top' && side !== 'bottom') return undefined;
+  if (eq.type !== 'vessel' && eq.type !== 'column' && eq.type !== 'reactor') return undefined;
+  if (place.height < place.width) return undefined;
+  const radius = place.width / 2;
+  const head = radius * 0.6;
+  const dx = Math.max(-radius, Math.min(radius, offset));
+  const rise = head * Math.sqrt(Math.max(0, 1 - (dx / radius) ** 2));
+  return place.height / 2 - radius + rise;
+}
+
+/**
  * Where each nozzle of `eq` is: nozzles on one side spread evenly along it, in the order written
  * (top to bottom on the left and right, left to right on the top and bottom). On a round symbol
- * the stub starts on the circle.
+ * the stub starts on the circle. On a vertical vessel the stub starts on the drawn head.
  */
 export function nozzlePoints(eq: Equipment, place: NodePlacement, node: { x: number; y: number }): Map<string, NozzlePoint> {
   const out = new Map<string, NozzlePoint>();
@@ -93,9 +108,13 @@ export function nozzlePoints(eq: Equipment, place: NodePlacement, node: { x: num
     list.forEach((z, k) => {
       const offset = -length / 2 + pitch * (k + 1);
       const reach = (across ? place.width : place.height) / 2;
-      const depth = round !== undefined && Math.abs(offset) < round ? Math.sqrt(round * round - offset * offset) : reach;
+      const drawn = capsuleEndDepth(eq, place, side, offset);
+      const depth = drawn ?? (round !== undefined && Math.abs(offset) < round ? Math.sqrt(round * round - offset * offset) : reach);
       const edge = across ? { x: node.x + sign * depth, y: node.y + offset } : { x: node.x + offset, y: node.y + sign * depth };
-      const outer = across ? { x: node.x + sign * (reach + NOZZLE_STUB), y: edge.y } : { x: edge.x, y: node.y + sign * (reach + NOZZLE_STUB) };
+      // An unlabelled nozzle ends on the symbol, so the arrow sits at the end of the line.
+      const stub = z.label || z.reading ? NOZZLE_STUB : 0;
+      const outerDepth = (drawn ?? reach) + stub;
+      const outer = across ? { x: node.x + sign * outerDepth, y: edge.y } : { x: edge.x, y: node.y + sign * outerDepth };
       out.set(z.id, { edge, outer, side });
     });
   }

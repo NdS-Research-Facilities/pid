@@ -291,7 +291,7 @@ export function splitTag(tag: string): [letters: string, loop: string] {
 /**
  * The inside of a vessel, for gradients and levels: its liquid space from `top` to `bottom`
  * (symbol coordinates) and its width at each height. The SVG allowlist has no clip paths, so
- * fills are built from bands sized by `span`.
+ * a solid level is a path sized by `span`, and a gradient is built from bands.
  */
 export interface Interior {
   top: number;

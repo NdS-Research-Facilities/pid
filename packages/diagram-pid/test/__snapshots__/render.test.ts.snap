@@ -8,11 +8,11 @@ exports[`Mermaid v13 integration > renders every example, marking shut ports and
     "bumps": 0,
     "hops": 10,
     "labelHits": 4,
-    "length": 24455,
+    "length": 24451,
     "near": 0,
     "overlaps": 0,
     "slanted": 0,
-    "total": 448.55,
+    "total": 448.51,
   },
   "coil-ends.mmd": {
     "area": 326843,
