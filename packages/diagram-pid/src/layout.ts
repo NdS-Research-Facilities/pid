@@ -55,6 +55,12 @@ export interface NodePlacement {
   readings: Map<string, MeasuredLabel>;
   /** An image or icon drawn inside a larger outline, to carry its nozzles. */
   framed?: boolean;
+  /** A round reading box: lines meet this circle. */
+  round?: number;
+  /** The reading drawn inside a shaped icon or image box. */
+  inside?: MeasuredLabel;
+  /** Corner badges, measured, in the order written. */
+  badges: { id: string; icon?: string; label?: MeasuredLabel; width: number; height: number }[];
 }
 
 /** Length of a nozzle's stub, and the least room per nozzle along a side. */
@@ -70,13 +76,28 @@ export interface NozzlePoint {
 }
 
 /**
+ * Distance from the centre of a vertical capsule to its drawn top or bottom, at `offset` from
+ * the centre line. The heads are ellipses 0.6 r deep, so the outline sits inside the symbol box.
+ */
+export function capsuleEndDepth(eq: Equipment, place: NodePlacement, side: NozzleSide | undefined, offset: number): number | undefined {
+  if (side !== 'top' && side !== 'bottom') return undefined;
+  if (eq.type !== 'vessel' && eq.type !== 'column' && eq.type !== 'reactor') return undefined;
+  if (place.height < place.width) return undefined;
+  const radius = place.width / 2;
+  const head = radius * 0.6;
+  const dx = Math.max(-radius, Math.min(radius, offset));
+  const rise = head * Math.sqrt(Math.max(0, 1 - (dx / radius) ** 2));
+  return place.height / 2 - radius + rise;
+}
+
+/**
  * Where each nozzle of `eq` is: nozzles on one side spread evenly along it, in the order written
  * (top to bottom on the left and right, left to right on the top and bottom). On a round symbol
- * the stub starts on the circle.
+ * the stub starts on the circle. On a vertical vessel the stub starts on the drawn head.
  */
 export function nozzlePoints(eq: Equipment, place: NodePlacement, node: { x: number; y: number }): Map<string, NozzlePoint> {
   const out = new Map<string, NozzlePoint>();
-  const radius = place.framed ? undefined : symbolFor(eq).round;
+  const radius = place.round ?? (place.framed ? undefined : symbolFor(eq).round);
   const round = radius === undefined ? undefined : radius * place.scale;
   for (const side of ['left', 'right', 'top', 'bottom'] as const) {
     const list = (eq.nozzles ?? []).filter((z) => z.side === side);
@@ -87,9 +108,13 @@ export function nozzlePoints(eq: Equipment, place: NodePlacement, node: { x: num
     list.forEach((z, k) => {
       const offset = -length / 2 + pitch * (k + 1);
       const reach = (across ? place.width : place.height) / 2;
-      const depth = round !== undefined && Math.abs(offset) < round ? Math.sqrt(round * round - offset * offset) : reach;
+      const drawn = capsuleEndDepth(eq, place, side, offset);
+      const depth = drawn ?? (round !== undefined && Math.abs(offset) < round ? Math.sqrt(round * round - offset * offset) : reach);
       const edge = across ? { x: node.x + sign * depth, y: node.y + offset } : { x: node.x + offset, y: node.y + sign * depth };
-      const outer = across ? { x: node.x + sign * (reach + NOZZLE_STUB), y: edge.y } : { x: edge.x, y: node.y + sign * (reach + NOZZLE_STUB) };
+      // An unlabelled nozzle ends on the symbol, so the arrow sits at the end of the line.
+      const stub = z.label || z.reading ? NOZZLE_STUB : 0;
+      const outerDepth = (drawn ?? reach) + stub;
+      const outer = across ? { x: node.x + sign * outerDepth, y: edge.y } : { x: edge.x, y: node.y + sign * outerDepth };
       out.set(z.id, { edge, outer, side });
     });
   }
@@ -219,9 +244,11 @@ export const hasBranch = (eq: Equipment) => eq.type === 'valve3' || (eq.type ===
 
 const OPPOSITE: Record<Side, LabelSide> = { top: 'below', bottom: 'above', left: 'right', right: 'left' };
 
-function labelSide(dir: Dir, eq: Equipment, mirror = false): LabelSide {
+function labelSide(dir: Dir, eq: Equipment, mirror = false, place: PidModel['labels'] = 'auto'): LabelSide {
   // Labels go opposite a branch outlet, which takes the side they would otherwise use.
   if (hasBranch(eq)) return OPPOSITE[portSide(dir, 'C', mirror)];
+  if (place === 'below' || place === 'above') return place;
+  if (place === 'beside') return vertical(dir) ? 'right' : 'below';
   return vertical(dir) ? 'right' : 'below';
 }
 
@@ -317,7 +344,10 @@ export function portSide(dir: Dir, port: Port, mirror = false): Side {
   return ({ top: 'bottom', bottom: 'top', left: 'right', right: 'left' } as const)[side];
 }
 
-function fontSizeOf(ctx: RenderContext): number {
+function fontSizeOf(ctx: RenderContext, model?: PidModel): number {
+  if (model?.fontSize) return model.fontSize;
+  const configured = Number((ctx.config as { pid?: { fontSize?: unknown } }).pid?.fontSize);
+  if (Number.isFinite(configured) && configured > 0) return Math.min(22, Math.max(10, configured));
   try {
     const n = ctx.theme.number('fontSize');
     if (Number.isFinite(n) && n > 0) return Math.min(n, 13);
@@ -386,7 +416,7 @@ export function layoutPid(model: PidModel, ctx: RenderContext): PidLayout {
  * plan's `layout` then lays it out with any choices.
  */
 export function planLayout(model: PidModel, ctx: RenderContext): LayoutPlan {
-  const size = fontSizeOf(ctx);
+  const size = fontSizeOf(ctx, model);
   const family = ctx.theme.value('fontFamily');
   const font: FontKey = { family, size, weight: 400 };
   const small: FontKey = { family, size: size - 2, weight: 400 };
@@ -403,13 +433,16 @@ export function planLayout(model: PidModel, ctx: RenderContext): LayoutPlan {
     const tee = eq.type === 'tee';
     if (tee) {
       // A tee is a point on the pipe: no labels, and a box no larger than its dot.
-      placements.set(eq.id, { labels: { width: 0, height: 0 }, side: 'below', width: sym.width, height: sym.height, turn: 0, scale: 1, margin: { x: 0, y: 0 }, nozzleLabels: new Map(), readings: new Map() });
+      placements.set(eq.id, { labels: { width: 0, height: 0 }, side: 'below', width: sym.width, height: sym.height, turn: 0, scale: 1, margin: { x: 0, y: 0 }, nozzleLabels: new Map(), readings: new Map(), badges: [] });
       return { id: eq.id, width: sym.width, height: sym.height, shape: eq.type };
     }
+    const boxed = !!eq.shape && !!(eq.icon || eq.image);
+    const readingText = eq.state ? (instrument ? instrumentText(eq.state) : equipmentStateText(eq)) : undefined;
+    const inside = boxed && readingText ? measure(readingText, font, Style.Bold) : undefined;
     const tag = inBubble ? undefined : measure(eq.id, font, Style.Bold);
-    const value = instrument && eq.state ? measure(instrumentText(eq.state), font, Style.Bold) : undefined;
+    const value = instrument && eq.state && !boxed ? measure(instrumentText(eq.state), font, Style.Bold) : undefined;
     const name = eq.name ? measure(eq.name, small) : undefined;
-    const state = !instrument && eq.state ? measure(equipmentStateText(eq), small, Style.Italic) : undefined;
+    const state = !instrument && eq.state && !boxed ? measure(equipmentStateText(eq), small, Style.Italic) : undefined;
     const lines = [tag, value, name, state].filter((l): l is MeasuredLabel => l !== undefined);
     let bubble: NodeLabels['bubble'];
     if (inBubble) {
@@ -456,22 +489,62 @@ export function planLayout(model: PidModel, ctx: RenderContext): LayoutPlan {
       NOZZLE_PITCH + Math.max(0, ...nozzles.filter((z) => sides.includes(z.side) && nozzleLabels.has(z.id)).map((z) => readings.get(z.id)?.height ?? 0));
     const needH = (count(['left', 'right']) + 1) * pitch(['left', 'right']);
     const needW = (count(['top', 'bottom']) + 1) * pitch(['top', 'bottom']);
-    const framed = nozzles.length > 0 && !!(eq.image || eq.icon);
+    const framed = (nozzles.length > 0 && !!(eq.image || eq.icon)) || boxed;
     if (nozzles.length && !framed) {
       const g = Math.max(1, nozzles.some((z) => z.side === 'left' || z.side === 'right') ? needH / h : 1, nozzles.some((z) => z.side === 'top' || z.side === 'bottom') ? needW / w : 1);
       [f, w, h] = [f * g, w * g, h * g];
-    } else if (framed) {
+    } else if (framed && !boxed) {
       w = Math.max(w + 12, needW);
       h = Math.max(h + 12, needH);
     }
+    // A shaped icon keeps the icon, and writes the reading under it, inside the box.
+    let round: number | undefined;
+    if (boxed) {
+      const icon = eq.image ? Math.max(eq.image.width, eq.image.height) : (eq.icon?.size ?? 48);
+      const pad = 8;
+      const gap = 3;
+      const contentW = Math.max(icon, inside?.width ?? 0);
+      const contentH = icon + (inside ? gap + inside.height : 0);
+      if (eq.shape === 'round') {
+        const d = Math.ceil(Math.hypot(contentW, contentH) + 2 * pad);
+        w = d;
+        h = d;
+        round = d / 2;
+      } else {
+        w = Math.max(contentW + 2 * pad, needW);
+        h = Math.max(contentH + 2 * pad, needH);
+      }
+    }
+    const badgeFont: FontKey = { family, size: Math.max(8, size - 4), weight: 700 };
+    const badges = (eq.badges ?? []).map((b) => {
+      const label = b.reading ? measure(instrumentText(b.reading), badgeFont, Style.Bold) : undefined;
+      const icon = b.icon ? 14 : 0;
+      const width = Math.max(22, icon + (label ? label.width + 8 : 0) + (b.icon && label ? 2 : 0) + 8);
+      return { id: b.id, ...(b.icon ? { icon: b.icon } : {}), ...(label ? { label } : {}), width, height: 22 };
+    });
     // Room beyond the symbol for each nozzle's stub and its description or reading, mirrored either side.
     const widest = (k: string) => Math.max(nozzleLabels.get(k)?.width ?? 0, readings.get(k)?.width ?? 0);
     const room = (sides: string[]) => Math.max(0, ...nozzles.filter((z) => sides.includes(z.side)).map((z) => NOZZLE_STUB + widest(z.id) + 4));
     const coilKeys = [...new Set([...nozzleLabels.keys(), ...readings.keys()])].filter((k) => k.startsWith('coil'));
     const coilRoom = Math.max(0, ...coilKeys.map((k) => widest(k) + 6));
-    const margin = { x: Math.max(room(['left', 'right']), coilRoom), y: room(['top', 'bottom']) };
-    const side = labelSide(model.direction, eq);
-    placements.set(eq.id, { labels, side, width: w, height: h, turn, scale: f, margin, nozzleLabels, readings, ...(framed ? { framed } : {}) });
+    const badgeRoom = badges.length ? 12 : 0;
+    const margin = { x: Math.max(room(['left', 'right']), coilRoom, badgeRoom), y: Math.max(room(['top', 'bottom']), badgeRoom) };
+    const side = labelSide(model.direction, eq, false, model.labels);
+    placements.set(eq.id, {
+      labels,
+      side,
+      width: w,
+      height: h,
+      turn,
+      scale: f,
+      margin,
+      nozzleLabels,
+      readings,
+      badges,
+      ...(framed ? { framed } : {}),
+      ...(round !== undefined ? { round } : {}),
+      ...(inside ? { inside } : {}),
+    });
     // The symbol sits in the middle of the box, so streams attach at its centre line; the space
     // the labels take on one side is mirrored on the other.
     const across = side === 'left' || side === 'right';
@@ -538,7 +611,7 @@ export function planLayout(model: PidModel, ctx: RenderContext): LayoutPlan {
       nodes,
       edges: laidEdges.map((e) => forLayout(e, reversed)),
       groups: [],
-      spacing: { node: 50, rank: 70, edge: 20 },
+      spacing: { node: model.nodeSpacing ?? 50, rank: model.rankSpacing ?? 70, edge: 20 },
       routing: 'stepped',
       diagramPadding: 12,
     });
@@ -658,7 +731,7 @@ export function planLayout(model: PidModel, ctx: RenderContext): LayoutPlan {
     for (const id of choices.mirrored) {
       const place = places.get(id)!;
       place.mirror = true;
-      place.side = labelSide(model.direction, byId.get(id)!, true);
+      place.side = labelSide(model.direction, byId.get(id)!, true, model.labels);
     }
     // Without a mirrored valve or a coil line the sides are those of the first layout, which
     // `alignTees` has not touched yet the first time.

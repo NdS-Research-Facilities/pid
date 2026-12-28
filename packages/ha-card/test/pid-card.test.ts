@@ -46,6 +46,15 @@ describe('pid-card', () => {
     expect(() => card.setConfig({ type: 'custom:pid-card' } as never)).toThrow(/content/);
   });
 
+  it('rejects a fit, zoom, float_text or font size the card cannot use', () => {
+    const card = document.createElement('pid-card') as PidCard;
+    const content = 'pid LR\n  A --> B\n';
+    expect(() => card.setConfig({ type: 'custom:pid-card', content, fit: 'page' } as never)).toThrow(/fit/);
+    expect(() => card.setConfig({ type: 'custom:pid-card', content, zoom: 'yes' } as never)).toThrow(/zoom/);
+    expect(() => card.setConfig({ type: 'custom:pid-card', content, float_text: 1 } as never)).toThrow(/float_text/);
+    expect(() => card.setConfig({ type: 'custom:pid-card', content, font_size: 8 } as never)).toThrow(/font_size/);
+  });
+
   it('renders live entity values and re-renders when they change', async () => {
     const { card, rendered, svg } = mount({ content: CONTENT, title: 'Buffer' });
     let done = rendered();
@@ -115,6 +124,39 @@ describe('pid-card', () => {
     expect(error().hidden).toBe(false);
     expect(error().textContent).toMatch(/Cannot read "\?\?\?"/);
     expect(svg()).toBe(good);
+  });
+
+  it('shows zoom controls and keeps a natural size only when zoom is off', async () => {
+    const zoomed = mount({ content: 'pid LR\n  A --> B\n', zoom: true, fit: 'natural' });
+    let done = zoomed.rendered();
+    zoomed.card.hass = hass([]);
+    await done;
+    const bar = zoomed.card.shadowRoot!.querySelector<HTMLElement>('.zoombar')!;
+    expect(bar.hidden).toBe(false);
+    expect(zoomed.card.shadowRoot!.querySelector('.diagram')!.classList.contains('zoomable')).toBe(true);
+    expect(zoomed.card.shadowRoot!.querySelector('.diagram')!.classList.contains('natural')).toBe(false);
+
+    const natural = mount({ content: 'pid LR\n  A --> B\n', fit: 'natural' });
+    done = natural.rendered();
+    natural.card.hass = hass([]);
+    await done;
+    expect(natural.card.shadowRoot!.querySelector<HTMLElement>('.zoombar')!.hidden).toBe(true);
+    expect(natural.card.shadowRoot!.querySelector('.diagram')!.classList.contains('natural')).toBe(true);
+  });
+
+  it('floats captions on top of the lines when float_text is set', async () => {
+    const plain = mount({ content: 'pid TB\n  labels below\n  T-1: tank "Clean Tank"\n  P-1: pump "Pump"\n  T-1 --> P-1\n' });
+    let done = plain.rendered();
+    plain.card.hass = hass([]);
+    await done;
+    expect(plain.card.shadowRoot!.querySelector('rect.label-plate')).toBeNull();
+
+    const floated = mount({ content: 'pid TB\n  labels below\n  T-1: tank "Clean Tank"\n  P-1: pump "Pump"\n  T-1 --> P-1\n', float_text: true });
+    done = floated.rendered();
+    floated.card.hass = hass([]);
+    await done;
+    expect(() => floated.card.floatText()).not.toThrow();
+    expect(floated.card.shadowRoot!.querySelector('svg')).not.toBeNull();
   });
 
   it('follows the Home Assistant theme in auto mode only', async () => {

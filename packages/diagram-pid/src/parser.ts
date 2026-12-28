@@ -25,6 +25,9 @@ import { parseState } from './state.js';
 
 const HEADER = /^pid(?:\s+(LR|RL|TB|TD|BT))?\s*$/;
 const TITLE = /^title\s+(.+)$/;
+const LABELS = /^labels\s+(auto|below|above|beside)$/;
+const FONT = /^font\s+(\d+(?:\.\d+)?)$/;
+const SPACING = /^spacing\s+(\d+(?:\.\d+)?)(?:\s+(\d+(?:\.\d+)?))?$/;
 /** `TAG: type [variant] ["Name"] [= state]`; the variant is an instrument's location or a valve's kind. */
 const EQUIPMENT = /^([A-Za-z][\w.-]*)\s*:\s*([A-Za-z][A-Za-z0-9]*)(?:\s+([A-Za-z]+))?(?:\s+"([^"]*)")?(?:\s*=(?![=>])\s*(.*))?$/;
 /** `TAG = value`: a state line, kept apart from the drawing so templates touch only these. */
@@ -42,6 +45,10 @@ const FOLLOW = /^follow\s+([A-Za-z][\w.-]*(?:\s*,\s*[A-Za-z][\w.-]*)*)\s+([A-Za-
 const STYLE = /^style\s+([A-Za-z][\w.-]*)\s+(.+)$/;
 const IMAGE = /^image\s+([A-Za-z][\w.-]*)\s+(\S+)(?:\s+(\d+)(?:x(\d+))?)?$/;
 const ICON = /^icon\s+([A-Za-z][\w.-]*)\s+([a-z0-9-]+:[a-z0-9-]+)(?:\s+(\d+))?$/i;
+/** `shape TAG square|round`: an icon or image in a box, with its reading inside. */
+const SHAPE = /^shape\s+([A-Za-z][\w.-]*)\s+(square|round)$/;
+/** `badge TAG id [pack:name] [= reading]`: a corner badge, clicked as `TAG.id`. */
+const BADGE = /^badge\s+([A-Za-z][\w.-]*)\s+([A-Za-z][\w-]*)(?:\s+([a-z0-9-]+:[a-z0-9-]+))?(?:\s*=(?![=>])\s*(.*))?$/i;
 /** Default and largest size of a custom image or icon, px. */
 const IMAGE_SIZE = 48;
 const IMAGE_MAX = 240;
@@ -96,6 +103,7 @@ export function parsePid(text: string, ctx?: Pick<DiagramParseContext, 'preproce
     classDefs: new Map(),
     gradientRange: [20, 70],
     gradientMarks: true,
+    labels: 'auto',
   };
   const fills: { id: string; start: number; end: number }[] = [];
   const coilLines: { id: string; start: number; end: number }[] = [];
@@ -104,6 +112,8 @@ export function parsePid(text: string, ctx?: Pick<DiagramParseContext, 'preproce
   const follows: { lines: string[]; source: string; start: number; end: number }[] = [];
   const actuatorLines: { id: string; start: number; end: number }[] = [];
   const nozzleLines: { id: string; start: number; end: number }[] = [];
+  const shapeLines: { id: string; start: number; end: number }[] = [];
+  const badgeLines: { id: string; badge: string; start: number; end: number }[] = [];
   // `CV.n1 = 70 °C`, `T-1.coil1.in = 66 °C`: readings at a nozzle or coil end, once both are known.
   const dotted: { id: string; raw: string; start: number; end: number }[] = [];
   const diagnostics: Diagnostic[] = [];
@@ -226,8 +236,40 @@ export function parsePid(text: string, ctx?: Pick<DiagramParseContext, 'preproce
     } else if ((m = ICON.exec(line))) {
       touch(m[1]!, start, end).icon = { name: m[2]!.toLowerCase(), size: size(m[3], IMAGE_SIZE) };
       continue;
+    } else if ((m = SHAPE.exec(line))) {
+      touch(m[1]!, start, end).shape = m[2] as 'square' | 'round';
+      shapeLines.push({ id: m[1]!, start, end });
+      continue;
+    } else if ((m = BADGE.exec(line))) {
+      const eq = touch(m[1]!, start, end);
+      const id = m[2]!;
+      if ((eq.badges ?? []).some((b) => b.id === id)) error(`${m[1]} already has a badge "${id}"`, start, end);
+      else if (!m[3] && m[4] === undefined) error(`badge ${m[1]} ${id}: give an icon, a reading, or both`, start, end);
+      else
+        (eq.badges ??= []).push({
+          id,
+          ...(m[3] ? { icon: m[3].toLowerCase() } : {}),
+          ...(m[4] !== undefined && m[4].trim() ? { reading: parseState(decodeEntities(m[4])) } : {}),
+        });
+      badgeLines.push({ id: m[1]!, badge: id, start, end });
+      continue;
     }
-    if ((m = TITLE.exec(line))) {
+    if ((m = LABELS.exec(line))) {
+      model.labels = m[1] as PidModel['labels'];
+    } else if ((m = FONT.exec(line))) {
+      const n = Number(m[1]);
+      if (n < 10 || n > 22) error(`font ${m[1]}: use a size from 10 to 22`, start, end);
+      else model.fontSize = n;
+    } else if ((m = SPACING.exec(line))) {
+      const rank = Number(m[1]);
+      const node = m[2] === undefined ? undefined : Number(m[2]);
+      if (rank < 24 || rank > 120) error(`spacing ${m[1]}: use a rank gap from 24 to 120`, start, end);
+      else if (node !== undefined && (node < 8 || node > 80)) error(`spacing ${m[1]} ${m[2]}: use a column gap from 8 to 80`, start, end);
+      else {
+        model.rankSpacing = rank;
+        if (node !== undefined) model.nodeSpacing = node;
+      }
+    } else if ((m = TITLE.exec(line))) {
       model.title = decodeEntities(m[1]!.trim());
     } else if ((m = STREAM_PROPS.exec(line))) {
       model.properties.set(decodeEntities(unquote(m[1]!)), parseProperties(m[2]!));
@@ -293,6 +335,7 @@ export function parsePid(text: string, ctx?: Pick<DiagramParseContext, 'preproce
     const n = /^(.+)\.([A-Za-z][\w-]*)$/.exec(d.id);
     const coils = c ? byId.get(c[1]!)?.coils : undefined;
     const nozzle = n ? byId.get(n[1]!)?.nozzles?.find((z) => z.id === n[2]) : undefined;
+    const badge = n ? byId.get(n[1]!)?.badges?.find((b) => b.id === n[2]) : undefined;
     if (coils) {
       const coil = coils[Number(c![2]) - 1];
       const at = c![3];
@@ -301,7 +344,9 @@ export function parsePid(text: string, ctx?: Pick<DiagramParseContext, 'preproce
       else if (at === 'out') coil.readingOut = reading;
       else error(`${c![1]}.coil${c![2]} has two ends: a reading goes on ${c![1]}.coil${c![2]}.in or .out`, d.start, d.end);
     } else if (nozzle) nozzle.reading = reading;
+    else if (badge) badge.reading = reading;
     else if (n && byId.get(n[1]!)?.nozzles) error(`${n[1]} has no nozzle "${n[2]}"`, d.start, d.end);
+    else if (n && byId.get(n[1]!)?.badges) error(`${n[1]} has no badge "${n[2]}"`, d.start, d.end);
     else touch(d.id, d.start, d.end).state = parseState(d.raw);
   }
 
@@ -350,6 +395,15 @@ export function parsePid(text: string, ctx?: Pick<DiagramParseContext, 'preproce
   for (const z of nozzleLines) {
     const eq = byId.get(z.id)!;
     if (NO_NOZZLES.has(eq.type)) error(`${z.id} is a ${eq.type}: it has its own connection points, so takes no nozzles`, z.start, z.end);
+  }
+  for (const s of shapeLines) {
+    const eq = byId.get(s.id)!;
+    if (!eq.icon && !eq.image) error(`${s.id}: shape draws an icon or image in a box; add icon or image first`, s.start, s.end);
+  }
+  for (const b of badgeLines) {
+    const eq = byId.get(b.id)!;
+    if (eq.nozzles?.some((z) => z.id === b.badge))
+      error(`${b.id} already has a nozzle "${b.badge}": a badge needs its own id`, b.start, b.end);
   }
   for (const a of actuatorLines) {
     const eq = byId.get(a.id)!;

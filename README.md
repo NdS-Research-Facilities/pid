@@ -56,6 +56,9 @@ option (actions, icon packs, image base, theme).
 | --- | --- |
 | `pid [LR\|RL\|TB\|BT]` | Header and flow direction (default `LR`) |
 | `title Text` | Diagram title |
+| `labels below` | Label position: `auto`, `below`, `above` or `beside`. `below` keeps a vertical diagram narrow |
+| `font 16` | Label size in px, 10 to 22 |
+| `spacing 40 16` | Row gap, then column gap (defaults 70 and 50) |
 | `TAG: type "Name" = state` | Equipment; name and state optional |
 | `TAG: instrument [location] "Name" = value` | ISA-5.1 instrument; see below |
 | `TAG: valve [kind] "Name" = state` | Valve; see below |
@@ -279,7 +282,12 @@ C-3 --> CV.n2                           %% …or to one
   kept for them, so the equipment's own labels move clear.
 - A symbol grows when a side has more nozzles than fit; an image or icon keeps its size and is
   drawn inside an outline that carries the nozzles.
-- Lines without a nozzle attach as before.
+- Lines without a nozzle attach as before. On a vertical tank, vessel, drum, column or reactor
+  they meet the drawn top and bottom, not the empty corner of the symbol box. A round icon box
+  is met on its circle.
+- A nozzle with no description ends on the symbol, so the arrow sits on the equipment.
+- When one line already drops straight into the centre of a vessel, another line on the same
+  side meets the vessel off centre. The straight drop stays straight.
 - Several lines can share a nozzle (a pipe and the instrument on it): the first process line runs
   into it, and the others join that pipe at a junction dot.
 - `CV.n1 = 70 °C` shows a reading at the nozzle, in bold between the line and its description;
@@ -336,7 +344,8 @@ gradient-marks off                              %% hide the readings
   without `@NN%` are spread evenly from top to bottom, and the colours blend between them.
   Readings and colours can be mixed. Stops are separated by commas, so readings use a decimal
   point.
-- With a **level**, only the liquid is coloured; the surface gets a line and the P&ID ▽.
+- With a **level**, only the liquid is coloured; the surface gets a line and the P&ID ▽. A solid
+  level is one fill that follows the inner wall, so it stays smooth when the vessel is scaled.
 - Each reading is written at its height on the inside wall, in black or white for contrast; a
   reading or level Home Assistant does not have (`unavailable`) shows `?`.
 - In the card the values come from templates, so the tank follows its sensors:
@@ -373,12 +382,16 @@ live values:
 class TT-101 ${if(states['sensor.flow_temp'] > 60, 'alarm', 'ok')}
 ```
 
-A picture can replace any symbol, keeping its tag, value and name labels:
+A picture can replace any symbol, keeping its tag, value and name labels. `shape` puts that
+picture in a square or round box and moves the reading inside, under the icon. A `badge` sits
+on the corner and can open a different entity from the symbol:
 
 | Statement | Draws |
 | --- | --- |
 | `icon PT-103 mdi:gauge [size]` | an [Iconify](https://icon-sets.iconify.design/) icon, default 48 px; tinted with the `stroke` colour |
 | `image HP-1 /local/heat-pump.png [W[xH]]` | an image, default 48 px, at most 240 |
+| `shape PT-103 square` or `round` | the icon or image in a box, with its reading under it |
+| `badge PT-103 today mdi:water = 1.2 m³` | a corner badge; the card clicks it as `PT-103.today` |
 
 In the Home Assistant card, a relative image path loads from `config/www/` (served as `/local/`):
 `image HP-1 assets/heat-pump.png` shows `config/www/assets/heat-pump.png`. To try the example,
@@ -427,6 +440,27 @@ content: |
 | `actions` | — | Tag → what a click does; see below |
 | `image_base` | `/local/` | Prefixed to relative image paths in the diagram |
 | `auto_more_info` | `true` | Clicking equipment whose state reads one entity opens that entity |
+| `font_size` | theme size, at most 13 | Label size in px, 10 to 22. A `font` line in the diagram wins |
+| `fit` | `width` | `width` shrinks the diagram to the card. `natural` keeps the drawn size and lets the card scroll |
+| `zoom` | `false` | Show − / Fit / + and allow zoom. At rest the diagram fits the card |
+| `float_text` | `false` | Put a plate behind each caption under its symbol, so a line does not run through the words |
+
+**Diagram size.** `fit: width` is the usual card: the drawing shrinks to the card. `fit: natural`
+keeps the size the diagram was drawn at, which keeps labels readable on a phone; the card then
+scrolls sideways. `zoom: true` starts fitted to the card and ignores `fit`. The − / Fit / +
+buttons sit above the diagram. Zoom stays between the fitted size and three times that size.
+It follows the pointer: the mouse wheel with Ctrl or Cmd, a trackpad pinch, or two fingers,
+around the point between them. One finger still scrolls. Dragging pans once the diagram is
+larger than the card. Zooming sets the SVG size again, so the lines stay sharp.
+
+**Captions.** With `float_text: true`, each caption that sits under its symbol gets a plate in
+the card background. A line leaving the symbol can then pass behind the words. The plate is
+redrawn with the diagram. A script that moves labels afterwards can call `floatText()` on the
+card to place the plates again.
+
+**Clicking.** A clickable symbol is outlined on hover. After a tap the focus rectangle is
+cleared, so it does not stay around the symbol. A tap in the Home Assistant companion app opens
+the same action even when the app sends no click.
 
 Templates use the same syntax as [ha-mermaid](https://github.com/pajew-ski/ha-mermaid), whose
 template engine is included (MIT): `${states['e']}`, `${attr('e', 'a')}`, `${round(x, 1)}`,
@@ -453,11 +487,18 @@ class k1 ${switch(attr('water_heater.boiler', 'display_code'), 0, 'hot', 'warm')
 
 **Clicking equipment.** Equipment and instruments whose state line reads a single entity
 (`TT-101 = ${states['sensor.flow_temp']} °C`) open that entity's more-info dialog when clicked.
+`action: history` opens that entity's more-info dialog on the history view. A badge is a
+separate click target, named `TAG.id`.
+
 `actions` sets or overrides what a click does, with Home Assistant's usual action configs:
 
 ```yaml
 actions:
   T-101: sensor.buffer_level            # more-info of this entity
+  PT-103:
+    action: history
+    entity: sensor.supply_pressure
+  PT-103.today: sensor.supply_today
   P-101:
     action: toggle
     entity: switch.circulation_pump
@@ -474,8 +515,9 @@ actions:
 
 Clickable items get a pointer cursor and can be reached with Tab and run with Enter.
 
-**Visual editor.** The card has a form editor for the title, diagram text, theme and size;
-`actions` and `icon_packs` are set in the YAML editor.
+**Visual editor.** The card has a form editor for the title, diagram text, theme, size, label
+size, fit, zoom, floating captions and automatic clicks. `actions` and `icon_packs` are set in
+the YAML editor.
 
 Icons: `mdi` (Material Design Icons, the set Home Assistant uses) is preset and fetched from
 jsDelivr only when a diagram uses an `mdi:` icon. To serve it from Home Assistant instead, copy

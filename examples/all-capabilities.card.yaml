@@ -13,6 +13,10 @@ card_size: 12
 numeric_fallback: 0         # used when a template needs a number but the state is not one
 image_base: /local/         # relative image paths load from config/www
 auto_more_info: true        # clicking equipment whose state reads one entity opens it
+# font_size: 16             # label size in px, 10 to 22; a `font` line in the diagram wins
+# fit: width                # width shrinks to the card; natural keeps the drawn size and scrolls
+# zoom: false               # true shows − / Fit / + and allows pinch and Ctrl-wheel zoom
+# float_text: false         # true puts a plate behind captions under the symbols
 entities:                   # extra entities to watch (those in templates are found automatically)
   - sun.sun
 icon_packs:                 # mdi is preset; add or override packs (URL of an Iconify JSON)

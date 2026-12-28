@@ -1,0 +1,13 @@
+pid TB
+  title Icon boxes with the reading inside
+  M-1: meter "Meter" = 1.2 m³
+  icon M-1 mdi:water 36
+  shape M-1 square
+  PT-1: block "Pressure" = 3.66 bar
+  icon PT-1 mdi:gauge 36
+  shape PT-1 round
+  badge PT-1 today mdi:counter = 1.2 m³
+  H-1: consumer "House" = 2.40 bar
+  icon H-1 mdi:gauge 32
+  shape H-1 round
+  M-1 --> PT-1 --> H-1

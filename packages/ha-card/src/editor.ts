@@ -28,7 +28,26 @@ export const EDITOR_SCHEMA = [
       { name: 'numeric_fallback', selector: { number: { mode: 'box' } } },
     ],
   },
+  {
+    name: 'fit',
+    selector: {
+      select: {
+        mode: 'dropdown',
+        options: [
+          { value: 'width', label: 'Fit the card width' },
+          { value: 'natural', label: 'Keep the drawn size and scroll' },
+        ],
+      },
+    },
+  },
+  {
+    type: 'grid',
+    name: '',
+    schema: [{ name: 'font_size', selector: { number: { min: 10, max: 22, mode: 'box' } } }],
+  },
   { name: 'auto_more_info', selector: { boolean: {} } },
+  { name: 'float_text', selector: { boolean: {} } },
+  { name: 'zoom', selector: { boolean: {} } },
   { name: 'entities', selector: { entity: { multiple: true } } },
 ] as const;
 
@@ -38,7 +57,11 @@ const LABELS: Record<string, string> = {
   theme: 'Theme',
   card_size: 'Card size',
   numeric_fallback: 'Numeric fallback',
+  fit: 'Diagram size',
+  font_size: 'Label size',
   auto_more_info: 'Click an instrument to open its entity',
+  float_text: 'Float text on top of lines',
+  zoom: 'Show zoom controls',
   entities: 'Extra entities to watch',
 };
 
@@ -77,7 +100,7 @@ export class PidCardEditor extends HTMLElement {
       this.appendChild(this.form);
     }
     this.form.hass = this.hassObj;
-    this.form.data = { theme: 'auto', auto_more_info: true, ...this.config };
+    this.form.data = { theme: 'auto', fit: 'width', auto_more_info: true, float_text: false, zoom: false, ...this.config };
   }
 }
 

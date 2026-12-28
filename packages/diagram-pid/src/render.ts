@@ -20,7 +20,7 @@ import {
 import type { MeasuredLabel } from '@mermaid-js/core/text';
 import type { LayoutModelNode, Side } from '@mermaid-js/core/layout';
 import { hopPaths } from '@mermaid-js/core/layout/hops';
-import { ARROW, coilKey, coilLabelKey, drawsArrow, endSides, LABEL_GAP, LINE_NUMBER_GAP, nozzlePoints, type NodePlacement, type PidLayout } from './layout.js';
+import { ARROW, capsuleEndDepth, coilKey, coilLabelKey, drawsArrow, endSides, LABEL_GAP, LINE_NUMBER_GAP, nozzlePoints, type NodePlacement, type PidLayout } from './layout.js';
 import { coilEnd, PORTS, type CoilEnd, type Equipment, type EquipmentState, type EquipmentType, type PidModel, type Port, type Stream } from './model.js';
 import { boreProblem, breakerClosed, connectedPorts, portOpen } from './state.js';
 import { coilShape, interiorOf, symbolFor, VALVE3_ACTUATOR_DROP, type Interior, type SymbolDef, type SymbolPart } from './symbols.js';
@@ -70,6 +70,9 @@ export function renderPid(model: PidModel, layout: PidLayout, ctx: RenderContext
   const byId = new Map(model.equipment.map((e) => [e.id, e]));
 
   const mirrored = new Set([...layout.placements].flatMap(([id, p]) => (p.mirror ? [id] : [])));
+  // A pump or tank a little off the vessel it feeds can share that vessel's centre line, so the
+  // line between them runs straight. Done before the lines are attached.
+  alignStacked(model, layout, byId);
   // Streams first, so equipment sits on top of line ends. Their routes are settled before any is
   // drawn, so lines that cross without joining can hop over each other.
   const slots = planSlots(model, layout, byId, mirrored);
@@ -194,7 +197,7 @@ export function renderPid(model: PidModel, layout: PidLayout, ctx: RenderContext
     // Then the symbol's scale, and mirroring across the flow, both in its own coordinates.
     const scaled = place.scale !== 1 ? transforms(turned, scale(place.scale)) : turned;
     w.open('g', { transform: place.mirror ? transforms(scaled, translate(0, sym.height), scale(1, -1)) : scaled });
-    if (eq.image || eq.icon) drawCustom(w, eq, place, look, styled, ctx);
+    if (eq.image || eq.icon) drawCustom(w, eq, place, look, styled, ctx, layout.fontSize);
     // A tee's dots are drawn where its lines join (below), not at its own position.
     for (const part of eq.type === 'tee' ? [] : sym.parts) {
       // Lettering stays readable: undo the symbol's turn and mirror around the letter's centre.
@@ -220,6 +223,7 @@ export function renderPid(model: PidModel, layout: PidLayout, ctx: RenderContext
     for (const p of teeDots.get(eq.id) ?? []) w.leaf('circle', { class: 'tee-dot', cx: r(p.x), cy: r(p.y), r: 3.5, fill: styled.paint.border, stroke: 'none' });
     if (place.labels.bubble) drawBubble(w, place.labels.bubble, node, styled.text);
     drawLabels(w, layout, node, place, styled.text);
+    if (eq.badges?.length) drawBadges(w, eq, place, node, styled, ctx);
     w.close();
   }
   w.close();
@@ -266,7 +270,11 @@ function styleFor(eq: Equipment, model: PidModel, paint: Paint, ctx: RenderConte
  * card behind it; an unknown or travelling state frames it dashed. An image URL Mermaid refuses,
  * or an icon whose pack is not loaded, leaves a dashed placeholder.
  */
-function drawCustom(w: SvgWriter, eq: Equipment, place: NodePlacement, look: StateLook, styled: Styled, ctx: RenderContext): void {
+function drawCustom(w: SvgWriter, eq: Equipment, place: NodePlacement, look: StateLook, styled: Styled, ctx: RenderContext, fontSize: number): void {
+  if (eq.shape && (eq.icon || eq.image)) {
+    drawReadingBox(w, eq, place, look, styled, ctx, fontSize);
+    return;
+  }
   const { width, height } = place;
   const frame = (attrs: Attrs) => w.leaf('rect', { x: -3, y: -3, width: width + 6, height: height + 6, rx: 4, ...attrs });
   if (styled.painted) frame({ fill: styled.paint.bg, stroke: styled.paint.border, 'stroke-width': 1.2, ...styled.shape });
@@ -298,6 +306,96 @@ function drawCustom(w: SvgWriter, eq: Equipment, place: NodePlacement, look: Sta
 }
 
 /**
+ * An icon or image in a square or round box, with the reading under it. The box takes the
+ * class fill and stroke, so a live class can colour the whole symbol.
+ */
+function drawReadingBox(w: SvgWriter, eq: Equipment, place: NodePlacement, look: StateLook, styled: Styled, ctx: RenderContext, fontSize: number): void {
+  const { width, height } = place;
+  const round = eq.shape === 'round';
+  const outline = {
+    fill: styled.painted ? styled.paint.bg : styled.paint.bg,
+    stroke: styled.paint.border,
+    'stroke-width': styled.shape['stroke-width'] ?? 1.6,
+    ...styled.shape,
+    ...(look.dashed ? { 'stroke-dasharray': DASH } : {}),
+  };
+  if (round) w.leaf('circle', { class: 'reading-box', cx: r(width / 2), cy: r(height / 2), r: r(width / 2), ...outline });
+  else w.leaf('rect', { class: 'reading-box', x: 0, y: 0, width, height, rx: 8, ...outline });
+
+  const icon = eq.image ? { width: eq.image.width, height: eq.image.height } : { width: eq.icon?.size ?? 48, height: eq.icon?.size ?? 48 };
+  const gap = 3;
+  const stack = icon.height + (place.inside ? gap + place.inside.height : 0);
+  const top = (height - stack) / 2;
+  const dx = (width - icon.width) / 2;
+  let drawn = false;
+  if (eq.image) {
+    const href = checkImageUrl(imageUrl(eq.image.url, ctx), { securityLevel: ctx.securityLevel, warn: (wn) => ctx.warn(wn) });
+    if (href) {
+      w.leaf('image', { class: 'custom-image', href, x: r(dx), y: r(top), width: icon.width, height: icon.height, preserveAspectRatio: 'xMidYMid meet' });
+      drawn = true;
+    }
+  } else if (eq.icon) {
+    const glyph = ctx.icon?.(eq.icon.name, eq.icon.size, { paint: styled.paint.border });
+    if (glyph) {
+      w.open('g', { class: 'custom-icon', transform: translate(r(dx), r(top)) });
+      writeFragment(w, glyph);
+      w.close();
+      drawn = true;
+    } else {
+      ctx.warn({ code: 'PID_ICON_MISSING', message: `Icon "${eq.icon.name}" for ${eq.id} is not available: is its icon pack registered?` });
+    }
+  }
+  if (place.inside)
+    w.label(place.inside, width / 2, top + icon.height + gap + place.inside.height / 2, {
+      class: 'reading-box-value',
+      fill: styled.paint.border,
+      'font-size': fontSize,
+      'font-weight': 'bold',
+    });
+  if (!drawn && !round)
+    w.leaf('rect', { x: 0, y: 0, width, height, rx: 8, fill: 'none', stroke: styled.paint.border, 'stroke-width': 1.2, 'stroke-dasharray': DASH });
+}
+
+/** Corner badges. Each is its own click target, `badge-TAG.id`, separate from the symbol. */
+function drawBadges(w: SvgWriter, eq: Equipment, place: NodePlacement, node: Point, styled: Styled, ctx: RenderContext): void {
+  const badges = place.badges;
+  if (!badges.length) return;
+  const radius = place.round ?? Math.min(place.width, place.height) / 2;
+  badges.forEach((badge, i) => {
+    const cx = place.round
+      ? node.x + radius * 0.72 - i * (badge.width * 0.55)
+      : node.x + place.width / 2 - badge.width / 2 + 2 - i * (badge.width - 4);
+    const cy = place.round ? node.y - radius * 0.72 : node.y - place.height / 2 + 2;
+    w.open('g', { class: 'pid-badge', 'data-id': `badge-${eq.id}.${badge.id}` });
+    w.leaf('rect', {
+      class: 'pid-badge-body',
+      x: r(cx - badge.width / 2),
+      y: r(cy - badge.height / 2),
+      width: badge.width,
+      height: badge.height,
+      rx: badge.height / 2,
+      fill: styled.paint.bg,
+      stroke: styled.paint.border,
+      'stroke-width': 1.2,
+    });
+    let x = cx - badge.width / 2 + 4;
+    if (badge.icon) {
+      const glyph = ctx.icon?.(badge.icon, 14, { paint: styled.paint.border });
+      if (glyph) {
+        w.open('g', { class: 'pid-badge-icon', transform: translate(r(x), r(cy - 7)) });
+        writeFragment(w, glyph);
+        w.close();
+      } else {
+        ctx.warn({ code: 'PID_ICON_MISSING', message: `Icon "${badge.icon}" for badge ${eq.id}.${badge.id} is not available: is its icon pack registered?` });
+      }
+      x += 16;
+    }
+    if (badge.label) w.label(badge.label, x + badge.label.width / 2, cy, { class: 'pid-badge-value', fill: styled.paint.text, 'font-size': 9, 'font-weight': 'bold' });
+    w.close();
+  });
+}
+
+/**
  * An image path as the browser should load it: a relative one (no scheme, not starting with `/`)
  * is joined to the `pid.imageBase` config, so `heat-pump.png` in a Home Assistant card loads
  * `/local/heat-pump.png` rather than a path under the dashboard's own URL.
@@ -315,8 +413,41 @@ const SCALE: readonly Rgb[] = ['#1565c0', '#29b6f6', '#fdd835', '#fb8c00', '#c62
 const LIQUID = '#90caf9';
 /** A battery's charge without a gradient. */
 const CHARGE = '#66bb6a';
-/** Band height of a fill, px: thin enough to read as a smooth gradient. */
-const BAND = 2;
+/** Band height of a gradient fill, px: thin enough to read as a smooth gradient. */
+const BAND = 0.45;
+
+/**
+ * The liquid in a vessel, as one path that follows the inner wall from the surface down to the
+ * bottom. A solid level drawn this way stays smooth when the vessel is scaled up.
+ */
+function liquidPath(inside: Interior, surface: number): string | undefined {
+  const inset = 0.7;
+  const step = 0.3;
+  const bottom = inside.bottom;
+  if (surface >= bottom - 0.4) return undefined;
+  const wall = (y: number): [number, number] | undefined => {
+    const yy = Math.min(bottom - 0.05, Math.max(inside.top + 0.05, y));
+    const span = inside.span(yy);
+    if (!span || span[1] - span[0] <= inset * 2) return undefined;
+    return [span[0] + inset, span[1] - inset];
+  };
+  const start = wall(surface);
+  if (!start) return undefined;
+  const right: string[] = [];
+  const left: string[] = [];
+  for (let y = surface; y < bottom; y += step) {
+    const span = wall(y);
+    if (!span) continue;
+    right.push(`${r(span[1])} ${r(y)}`);
+    left.push(`${r(span[0])} ${r(y)}`);
+  }
+  const end = wall(bottom - 0.05);
+  if (!end) return undefined;
+  right.push(`${r(end[1])} ${r(bottom)}`);
+  left.push(`${r(end[0])} ${r(bottom)}`);
+  left.reverse();
+  return `M${r(start[0])} ${r(surface)} L${r(start[1])} ${r(surface)} L${right.join(' L')} L${left.join(' L')} Z`;
+}
 
 type Rgb = [number, number, number];
 
@@ -349,7 +480,8 @@ const ink = (bg: Rgb): string => (0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[
 /**
  * A vessel's contents: a gradient through its stops (readings on the colour scale, or colours),
  * up to the level when there is one; then the level line with its ▽, the readings on the wall,
- * and the outline again on top. Built from horizontal bands that follow the inner wall.
+ * and the outline again on top. A solid level is one path along the inner wall; a gradient is
+ * built from thin horizontal bands that follow that wall.
  */
 function drawFill(
   w: SvgWriter,
@@ -393,15 +525,21 @@ function drawFill(
   };
 
   w.open('g', { class: 'fill' });
-  for (let y = top; y < bottom; y += BAND) {
-    const h = (bottom - (y + BAND / 2)) / height;
-    if (levelPercent !== undefined && h > levelPercent / 100) continue;
-    const span = inside.span(y + BAND / 2);
-    const c = colourAt(h);
-    if (!span || !c) continue;
-    const [x0, x1] = [span[0] + 0.8, span[1] - 0.8];
-    if (x1 <= x0) continue;
-    w.leaf('rect', { x: r(x0), y: r(y), width: r(x1 - x0), height: BAND + 0.4, fill: colour(c), stroke: 'none' });
+  if (!stops.length && levelPercent !== undefined) {
+    const surface = Math.max(top, bottom - (levelPercent / 100) * height);
+    const d = liquidPath(inside, surface);
+    if (d) w.leaf('path', { d: toPath(d), fill: colour(plain), stroke: 'none' });
+  } else {
+    for (let y = top; y < bottom; y += BAND) {
+      const h = (bottom - (y + BAND / 2)) / height;
+      if (levelPercent !== undefined && h > levelPercent / 100) continue;
+      const span = inside.span(y + BAND / 2);
+      const c = colourAt(h);
+      if (!span || !c) continue;
+      const [x0, x1] = [span[0] + 0.8, span[1] - 0.8];
+      if (x1 <= x0) continue;
+      w.leaf('rect', { x: r(x0), y: r(y), width: r(x1 - x0), height: BAND + 0.15, fill: colour(c), stroke: 'none' });
+    }
   }
   w.close();
 
@@ -898,8 +1036,8 @@ function canTake(layout: PidLayout, eq: Equipment, across: boolean, v: number): 
   const place = layout.placements.get(eq.id);
   if (!node || !place) return false;
   const symV = (across ? place.height : place.width) / 2;
-  const radius = symbolFor(eq).round;
-  const round = radius === undefined ? undefined : radius * place.scale;
+  const radius = place.round ?? symbolFor(eq).round;
+  const round = radius === undefined ? undefined : place.round ?? radius * place.scale;
   const reach =
     round !== undefined
       ? round * 0.6
@@ -915,8 +1053,8 @@ function canTake(layout: PidLayout, eq: Equipment, across: boolean, v: number): 
 
 /** How far from its centre along a side a symbol can take lines, keeping clear of its corners. */
 function sideLimit(eq: Equipment, place: NodePlacement, across: boolean): number {
-  const radius = symbolFor(eq).round;
-  const round = radius === undefined ? undefined : radius * place.scale;
+  const radius = place.round ?? symbolFor(eq).round;
+  const round = radius === undefined ? undefined : place.round ?? radius * place.scale;
   const symV = (across ? place.height : place.width) / 2;
   const reach =
     round !== undefined
@@ -972,8 +1110,67 @@ function planSlots(
     // The layout search may swap neighbours, checked on the drawing rather than estimated.
     for (let n = 0; n + 1 < best.length; n++) if (layout.slotSwaps?.has(`${id}#${n}`)) [best[n], best[n + 1]] = [best[n + 1]!, best[n]!];
     best.forEach((e, n) => out.set(e.key, at(n)));
+    // A line that already runs straight into the centre can stay there, with the other lines on
+    // that side stepped aside, but only when that does not add a crossing.
+    const straight = ends.filter((e) => {
+      const stream = model.streams.find((s) => s.id === e.stream);
+      if (!stream) return false;
+      const other = layout.nodes.get(stream.source === eq.id ? stream.target : stream.source);
+      return !!other && Math.abs((across ? other.y : other.x) - centre) < 1;
+    });
+    if (straight.length !== 1 || Math.abs((out.get(straight[0]!.key) ?? centre) - centre) < 0.5) continue;
+    const kept = straight[0]!;
+    const trial = new Map<string, number>();
+    trial.set(kept.key, centre);
+    const placed = new Map<number, number>();
+    for (const e of ends.filter((end) => end !== kept).sort((a, b) => a.pull - b.pull)) {
+      const dir = Math.sign(e.pull - centre) || 1;
+      const rank = (placed.get(dir) ?? 0) + 1;
+      placed.set(dir, rank);
+      trial.set(e.key, Math.max(centre - limit, Math.min(centre + limit, centre + dir * gap * rank)));
+    }
+    if (slotCrossings(ends, trial, across, layout, model) <= slotCrossings(ends, out, across, layout, model)) {
+      for (const [key, slot] of trial) out.set(key, slot);
+    }
   }
   return out;
+}
+
+/** Crossings of these line ends, each placed on its slot, against each other and the other lines. */
+function slotCrossings(
+  ends: readonly SideEnd[],
+  slots: ReadonlyMap<string, number>,
+  across: boolean,
+  layout: PidLayout,
+  model: PidModel,
+): number {
+  const mine = new Set(ends.map((e) => e.stream));
+  const others: [Point, Point][] = [];
+  for (const s of model.streams) {
+    if (mine.has(s.id)) continue;
+    const pts = layout.edges.get(s.id)?.points ?? [];
+    for (let k = 0; k + 1 < pts.length; k++) others.push([pts[k]!, pts[k + 1]!]);
+  }
+  const routes = ends.map((e) => {
+    const v = slots.get(e.key) ?? 0;
+    const [E, P, ...rest] = e.route;
+    const on = (p: Point, w = v) => (across ? { x: p.x, y: w } : { x: w, y: p.y });
+    const U = (p: Point) => (across ? p.x : p.y);
+    const V = (p: Point) => (across ? p.y : p.x);
+    const stub = (w: number) => (across ? { x: U(E!) + Math.sign(U(P!) - U(E!)) * STUB, y: w } : { x: w, y: U(E!) + Math.sign(U(P!) - U(E!)) * STUB });
+    const pts = rest.length ? [on(E!), on(P!), ...rest] : [on(E!), stub(v), stub(V(P!)), P!];
+    const segs: [Point, Point][] = [];
+    for (let k = 0; k + 1 < pts.length; k++) segs.push([pts[k]!, pts[k + 1]!]);
+    return segs;
+  });
+  let n = 0;
+  routes.forEach((segs, i) => {
+    for (const a of segs) {
+      for (const b of others) if (crossesAt(a, b)) n++;
+      for (let j = i + 1; j < routes.length; j++) for (const b of routes[j]!) if (crossesAt(a, b)) n++;
+    }
+  });
+  return n;
 }
 
 /** `turn`: which way the line turns once out (-1, 0 not at all, 1); `out`: how far out it turns. */
@@ -1109,6 +1306,54 @@ function crossesAt([a0, a1]: [Point, Point], [b0, b1]: [Point, Point]): boolean 
   return inside(x, h0.x, h1.x) && inside(y, v0.y, v1.y);
 }
 
+/** How far a stacked neighbour may sit off a vessel and still be moved onto its centre. */
+const STACK_ALIGN = 64;
+
+/**
+ * Move equipment that sits just above or below a vessel onto the vessel's centre line, and take
+ * the vertical run of each connected line with it. A line from straight above can then meet the
+ * vessel without a kink. Sideways equipment, further off than `STACK_ALIGN`, stays where it is.
+ */
+function alignStacked(model: PidModel, layout: PidLayout, byId: ReadonlyMap<string, Equipment>): void {
+  if (model.direction !== 'TB' && model.direction !== 'BT') return;
+  const vessel = (id: string) => {
+    const type = byId.get(id)?.type;
+    return type === 'vessel' || type === 'tank';
+  };
+  const shift = (id: string, dx: number) => {
+    const node = layout.nodes.get(id);
+    if (!node || Math.abs(dx) < 0.5) return;
+    const old = node.x;
+    node.x = old + dx;
+    for (const s of model.streams) {
+      if (s.source !== id && s.target !== id) continue;
+      const pts = layout.edges.get(s.id)?.points;
+      if (!pts) continue;
+      for (const p of pts) if (Math.abs(p.x - old) < 1.5) p.x += dx;
+    }
+  };
+  for (let pass = 0; pass < 6; pass++) {
+    let moved = false;
+    for (const s of model.streams) {
+      const a = layout.nodes.get(s.source);
+      const b = layout.nodes.get(s.target);
+      if (!a || !b || Math.abs(a.y - b.y) < 24) continue;
+      const dx = b.x - a.x;
+      if (Math.abs(dx) < 0.5 || Math.abs(dx) > STACK_ALIGN) continue;
+      // Only a pump in the same stack moves. A feed or a second pump further aside stays put.
+      const pump = (id: string) => byId.get(id)?.type === 'pump';
+      if (vessel(s.target) && pump(s.source)) {
+        shift(s.source, dx);
+        moved = true;
+      } else if (vessel(s.source) && pump(s.target)) {
+        shift(s.target, -dx);
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+}
+
 /** Compact symbols are met on their centre line; tall or wide ones anywhere near it. */
 const CENTRED: ReadonlySet<EquipmentType> = new Set([
   'pump', 'compressor', 'exchanger', 'valve', 'valve3', 'feed', 'product', 'instrument', 'tee',
@@ -1158,15 +1403,17 @@ function attach(
   const symU = (across ? place.width : place.height) / 2;
   const symV = (across ? place.height : place.width) / 2;
   const boxU = (across ? (node as LayoutModelNode).width : (node as LayoutModelNode).height) / 2;
-  const radius = symbolFor(eq).round;
-  const round = side || radius === undefined ? undefined : radius * place.scale;
+  const radius = place.round ?? symbolFor(eq).round;
+  const round = side || radius === undefined ? undefined : place.round ?? radius * place.scale;
   const squareInstrument = eq.type === 'instrument' && !round;
   // An image or icon has no corners to keep clear of: lines can meet most of its side.
   const picture = !!(eq.image || eq.icon);
   const reach = round ? round * 0.6 : side ? 0 : picture ? symV * 0.6 : squareInstrument ? symV / 2 : CENTRED.has(eq.type) ? 0 : Math.max(0, symV - CORNER);
   const v = fixed ? V(fixed) : (slot ?? Math.min(V(node) + reach, Math.max(V(node) - reach, V(E))));
-  // Lines run into a tee's centre; a round symbol is met on its circle; anything else on its box.
-  const depth = depthAt ?? (eq.type === 'tee' ? 0 : round ? Math.sqrt(round * round - (v - V(node)) ** 2) : symU);
+  const endSide = side ?? (across ? (sign > 0 ? 'right' : 'left') : sign > 0 ? 'bottom' : 'top');
+  const capsule = fixed ? undefined : capsuleEndDepth(eq, place, endSide, v - V(node));
+  // Lines run into a tee's centre; a round symbol is met on its circle; a vertical vessel on its drawn head; anything else on its box.
+  const depth = depthAt ?? (eq.type === 'tee' ? 0 : round ? Math.sqrt(round * round - (v - V(node)) ** 2) : (capsule ?? symU));
   const end = fixed ?? at(U(node) + sign * depth, v);
   let tail: Point[];
   // The straight run in: from this end over every point in line with it (the layout keeps extra

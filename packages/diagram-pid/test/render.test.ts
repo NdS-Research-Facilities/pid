@@ -157,6 +157,32 @@ describe('custom styling', () => {
     expect(pid.icons!(model)).toEqual(['mdi:gauge-low', 'mdi:snowflake-thermometer']);
   });
 
+  it('reads labels, font and spacing', () => {
+    const { model, diagnostics } = parsePid('pid TB\n  labels below\n  font 16\n  spacing 40\n  A --> B\n');
+    expect(diagnostics).toEqual([]);
+    expect(model.labels).toBe('below');
+    expect(model.fontSize).toBe(16);
+    expect(model.rankSpacing).toBe(40);
+    const packed = parsePid('pid TB\n  spacing 36 16\n  A --> B\n');
+    expect(packed.diagnostics).toEqual([]);
+    expect(packed.model.nodeSpacing).toBe(16);
+  });
+
+  it('reads shape and badge, and a badge reading set on its own line', () => {
+    const { model, diagnostics } = parsePid(`pid TB
+      PT-1: block "Pressure" = 3.66 bar
+      icon PT-1 mdi:gauge 36
+      shape PT-1 round
+      badge PT-1 today mdi:counter
+      PT-1.today = 1.2 m³
+    `);
+    expect(diagnostics).toEqual([]);
+    const pt = model.equipment.find((e) => e.id === 'PT-1')!;
+    expect(pt.shape).toBe('round');
+    expect(pt.badges).toEqual([{ id: 'today', icon: 'mdi:counter', reading: { raw: '1.2 m³', kind: 'text' } }]);
+    expect(pid.icons!(model)).toEqual(['mdi:gauge', 'mdi:counter']);
+  });
+
   it('joins relative image paths to pid.imageBase only', () => {
     const ctx = (imageBase?: string) => ({ config: { pid: { imageBase } } }) as never;
     expect(imageUrl('assets/heat-pump.png', ctx('/local/'))).toBe('/local/assets/heat-pump.png');
@@ -891,5 +917,70 @@ describe('layout search', () => {
 
   it('draws the same text the same way every time', async () => {
     expect(await renderAll(pid)).toEqual(await renderAll(pid));
+  });
+});
+
+describe('vessel ends', () => {
+  it('meets a vertical vessel on the drawn top and bottom', async () => {
+    const src = 'pid TB\n  F: feed\n  T: vessel\n  P: pump\n  F --> T\n  T --> P\n';
+    const mermaid = createMermaid();
+    await mermaid.registerExternalDiagrams([pid]);
+    const { svg } = await mermaid.render('ves', src);
+    const body = /data-id="node-T"[\s\S]*?<g transform="translate\(([-\d.]+),([-\d.]+)\)(?: scale\(([-\d.]+))?/.exec(svg);
+    expect(body).toBeTruthy();
+    const scale = body![3] ? +body![3] : 1;
+    const cx = +body![1]! + 25 * scale;
+    // The capsule head is inset from the symbol box: top at 10, bottom at 80, in a 90 px vessel.
+    const top = +body![2]! + 10 * scale;
+    const bottom = +body![2]! + 80 * scale;
+    const ends = [...svg.matchAll(/<g class="stream [^"]*" data-id="edge-(s\d+)"[^>]*>\s*<path d="([^"]+)"/g)].flatMap((m) => {
+      const p = [...m[2]!.matchAll(/[ML]\s*(-?[\d.]+)[ ,](-?[\d.]+)/g)].map((q) => ({ x: +q[1]!, y: +q[2]! }));
+      return [p[0]!, p[p.length - 1]!];
+    });
+    expect(ends.some((p) => Math.abs(p.x - cx) < 1 && Math.abs(p.y - top) < 1.5)).toBe(true);
+    expect(ends.some((p) => Math.abs(p.x - cx) < 1 && Math.abs(p.y - bottom) < 1.5)).toBe(true);
+  });
+
+  it('starts vessel nozzle stubs on the drawn top and bottom', async () => {
+    const src = 'pid TB\n  F: feed\n  T: vessel\n  size T 2.5\n  nozzle T in top\n  nozzle T out bottom\n  P: pump\n  F --> T.in\n  T.out --> P\n';
+    const mermaid = createMermaid();
+    await mermaid.registerExternalDiagrams([pid]);
+    const { svg } = await mermaid.render('vesn', src);
+    const body = /data-id="node-T"[\s\S]*?<g transform="translate\(([-\d.]+),([-\d.]+)\) scale\(([-\d.]+)/.exec(svg);
+    expect(body).toBeTruthy();
+    const scale = +body![3]!;
+    const top = +body![2]! + 10 * scale;
+    const bottom = +body![2]! + 80 * scale;
+    const stubs = [...svg.matchAll(/class="nozzle nozzle-(?:in|out)"><path d="M[-\d.]+,([-\d.]+)L/g)].map((m) => +m[1]!);
+    expect(stubs.some((y) => Math.abs(y - top) < 1.5)).toBe(true);
+    expect(stubs.some((y) => Math.abs(y - bottom) < 1.5)).toBe(true);
+  });
+
+  it('keeps a straight drop on the centre when another line shares that side', async () => {
+    const src = [
+      'pid TB',
+      'labels below',
+      'P: pump',
+      'T: vessel',
+      'R: feed',
+      'A: pump',
+      'B: pump',
+      'P --> T',
+      'R --> T',
+      'T --> A',
+      'T --> B',
+    ].join('\n');
+    const mermaid = createMermaid();
+    await mermaid.registerExternalDiagrams([pid]);
+    const { svg } = await mermaid.render('straight-share', src);
+    const body = /data-id="node-T"[\s\S]*?<g transform="translate\(([-\d.]+),([-\d.]+)\)/.exec(svg);
+    expect(body).toBeTruthy();
+    const cx = +body![1]! + 25;
+    const path = (id: string) => new RegExp(`data-id="edge-${id}"[^>]*>\\s*<path d="([^"]+)"`).exec(svg)![1]!;
+    const xs = (d: string) => [...d.matchAll(/[ML]\s*(-?[\d.]+)[ ,](-?[\d.]+)/g)].map((m) => +m[1]!);
+    // The pump drops straight into the vessel. The side feed meets the vessel off centre.
+    expect(xs(path('s0')).every((x) => Math.abs(x - cx) < 1.5)).toBe(true);
+    const topEnd = [...path('s1').matchAll(/[ML]\s*(-?[\d.]+)[ ,](-?[\d.]+)/g)].at(-1)!;
+    expect(Math.abs(+topEnd[1]! - cx)).toBeGreaterThan(2);
   });
 });
